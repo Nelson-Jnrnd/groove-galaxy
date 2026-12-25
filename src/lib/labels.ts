@@ -49,6 +49,16 @@ export function fitLabels<T extends LabelBox>(labels: T[], gap = 3): T[] {
   return labels.filter((_, i) => kept.has(i));
 }
 
+/**
+ * Where to centre a name so that it stays on the canvas. One whose bubble is
+ * itself off the edge is left alone, to slide out of view along with it.
+ */
+export function insideX(x: number, textWidth: number, width: number, pad = 6): number {
+  if (x < 0 || x > width) return x;
+  const half = textWidth / 2 + pad;
+  return half * 2 >= width ? width / 2 : Math.min(Math.max(x, half), width - half);
+}
+
 /** Names longer than this are cut on the canvas; the panel has them whole. */
 const MAX_CHARS = 28;
 

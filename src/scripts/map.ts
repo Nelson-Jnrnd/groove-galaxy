@@ -42,7 +42,7 @@ import {
   type Edge,
   type Point,
 } from "../lib/layout.ts";
-import { fitLabels, shorten, type LabelBox } from "../lib/labels.ts";
+import { fitLabels, insideX, shorten, type LabelBox } from "../lib/labels.ts";
 import { PERIODS, periodInfo, type Period } from "../lib/period.ts";
 import { parseView, sameView, toSearch, type ViewState } from "../lib/viewstate.ts";
 import type { Explorer } from "./explorer.ts";
@@ -188,6 +188,24 @@ export function start(): void {
 
   /** The current address was added for a load that has shown nothing yet. */
   let provisional = false;
+  /** The address it was added on top of. */
+  let beneath = "";
+
+  /**
+   * Take back an address that never got anything on screen. The browser can
+   * only step back when the entry below is the map being shown: it isn't
+   * after a Back that was still loading, or a year that moved meanwhile.
+   */
+  function withdraw(shown: ViewState) {
+    const bare = (state: ViewState) => toSearch({ ...state, explore: null });
+    const above = provisional;
+    provisional = false;
+    if (above && bare(parseView(beneath, defaultUser)) === bare(shown)) {
+      history.back();
+    } else {
+      history.replaceState(history.state, "", toSearch(shown));
+    }
+  }
 
   /** Said on the map itself: the caption line is too easy to miss. */
   const notice = $<HTMLDivElement>("notice");
@@ -270,14 +288,14 @@ export function start(): void {
     const url = toSearch(next);
     if (sameMap && provisional && showing && toSearch(next) === toSearch(showing)) {
       // Back to what is on screen: the entry in between never showed anything.
-      provisional = false;
-      history.back();
+      withdraw(showing);
     } else if (replace || provisional || location.search === url) {
       history.replaceState(history.state, "", url);
     }
     // Which System this entry was opened from, so Exploration Mode's own
     // Back button can tell whether the browser's would lead there too.
     else {
+      beneath = location.search;
       history.pushState({ from: showing?.explore ?? null }, "", url);
       provisional = !sameMap;
     }
@@ -285,6 +303,7 @@ export function start(): void {
     // not which Galaxy it hangs off — so the map underneath is left exactly
     // as it was, which is the whole of `Return to Galaxy` (EXP-REQ-19).
     if (sameMap) {
+      hideNotice();
       // Coming back to the map on screen while another is still on its way
       // means that other one is no longer wanted.
       abandonLoad();
@@ -367,17 +386,14 @@ export function start(): void {
       if (again) {
         // A refresh asks for the view that is already showing.
         const same = sameView(state, showing);
-        showNotice(message, "Try again", () => (same ? render(state) : go(state)));
+        showNotice(message, "Try again", () => (same ? render(wanted) : go(state)));
       }
       else if (state.user !== showing.user) {
         showNotice(detail, "Try another name", () => accounts.open(state.user));
       } else showNotice(detail, "", null);
       wanted = showing;
       syncControls(showing);
-      if (provisional) {
-        provisional = false;
-        history.back();
-      } else history.replaceState(null, "", toSearch(showing));
+      withdraw(showing);
       return;
     }
     quiet(message, detail);
@@ -758,12 +774,14 @@ export function start(): void {
             go({ ...wanted, explore: name });
           },
           onBack: (previous) => {
-            // The trail and the browser's history part ways once somebody
-            // returns to an artist by clicking it, so the browser's Back is
-            // only used while it leads to the same place.
-            const from = (history.state as { from?: string | null } | null)?.from;
-            if (from && norm(from) === norm(previous)) history.back();
-            else go({ ...wanted, explore: previous });
+            // The browser's own Back, wherever this address was opened from
+            // here. The trail is for a shared link, which has nothing behind
+            // it, and for a failed hop, which left its address behind.
+            const entry = history.state as { from?: string | null } | null;
+            const here = norm(wanted.explore ?? "");
+            if (entry?.from !== undefined && norm(entry.from ?? "") !== here) {
+              history.back();
+            } else go({ ...wanted, explore: previous });
           },
           onFailed: (stillAt) => {
             // The address follows what is on screen, so asking for the same
@@ -1115,6 +1133,7 @@ function boot(
     const legendItems = $<HTMLUListElement>("legend-list");
     legendItems.replaceChildren();
     $<HTMLDivElement>("legend").hidden = true;
+    delete stage.dataset.detail;
     const region = $<HTMLElement>("cluster-panel");
     region.hidden = true;
     region.replaceChildren();
@@ -1209,6 +1228,8 @@ function boot(
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const turned = framed && narrow !== isNarrow();
+    narrow = isNarrow();
     if (controls?.offsetHeight) topInset = controls.offsetTop + controls.offsetHeight;
     computeHome();
     if (!framed || following) {
@@ -1218,9 +1239,13 @@ function boot(
       view.cx = home.cx;
       view.cy = home.cy;
       view.scale = home.scale;
+    } else if (turned && selected) {
+      // The panel has moved from the side to the bottom, or the other way.
+      flyToArtist(selected, true);
     }
     draw();
   }
+  let narrow = isNarrow();
 
   /* ── state ──────────────────────────────────────────────────────── */
 
@@ -1527,14 +1552,15 @@ function boot(
     const boxes = labels.map((label): LabelBox & { label: Label; text: string; font: string } => {
       const size = clamp(label.r * 0.34, 11, 15);
       const font = `${label.emphasised ? 500 : 400} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
-      const text = label.emphasised ? label.name : shorten(label.name);
+      const text = label.emphasised && width > 800 ? label.name : shorten(label.name);
+      const wide = textWidth(text, font);
       return {
         label,
         text,
         font,
-        x: label.sx,
+        x: insideX(label.sx, wide, width),
         y: label.sy + label.r + 5,
-        width: textWidth(text, font),
+        width: wide,
         height: size * 1.2,
         // Bigger bubbles are named first; anything dimmed comes after.
         priority: label.r * label.alpha,
@@ -1743,6 +1769,9 @@ function boot(
     stopAnimation();
     following = false;
     onRegion = false;
+    // What is under the pointer is about to be something else.
+    setHover(null);
+    setFrontierHover(null);
     const wx = toWorldX(sx);
     const wy = toWorldY(sy);
     view.scale = clamp(view.scale * factor, fitScale * 0.45, fitScale * 14);
@@ -2566,12 +2595,12 @@ function boot(
    * (EXP-REQ-3/PRINCIPLE-4).
    */
   function enterCluster(c: Cluster | null) {
+    const fromLegend = legend.contains(document.activeElement);
+    deselect();
     frontierToken++;
     frontier = [];
     hoveredFrontier = null;
-    selectedFrontier = null;
     const changed = focusCluster !== c;
-    const fromLegend = legend.contains(document.activeElement);
     focusCluster = c;
     syncLegendState();
 
@@ -2583,7 +2612,6 @@ function boot(
       return;
     }
 
-    deselect();
     const members = membersOf(c);
     if (!members.length) return;
     const region = regionOf(members);

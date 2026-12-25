@@ -53,7 +53,7 @@ import {
   type TrailEntry,
 } from "../lib/explore.ts";
 import * as api from "../lib/lastfm.ts";
-import { fitLabels, shorten, type LabelBox } from "../lib/labels.ts";
+import { fitLabels, insideX, shorten, type LabelBox } from "../lib/labels.ts";
 import { periodInfo, type Period } from "../lib/period.ts";
 import { fold, wireFinder } from "./finder.ts";
 import { announce, lastFmArtistUrl } from "./map.ts";
@@ -350,7 +350,8 @@ export interface ExplorerHost {
   clusters: Cluster[];
   /** Somebody chose a new centre. The controller owns the URL, not this. */
   onTravel: (name: string) => void;
-  onBack: (previous: string) => void;
+  /** `previous` is null where the exploration started. */
+  onBack: (previous: string | null) => void;
   /** A hop led nowhere; this is the artist still on screen. */
   onFailed: (stillAt: string) => void;
   onExit: () => void;
@@ -758,15 +759,16 @@ export function startExplorer(host: ExplorerHost): Explorer {
 
     const size = isAnchor ? 15 : clamp(r * 0.42, 11, 14);
     const font = `${emphasised ? 500 : 400} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
-    const text = emphasised ? p.node.name : shorten(p.node.name);
+    const text = emphasised && width > 800 ? p.node.name : shorten(p.node.name);
     ctx.font = font;
+    const wide = ctx.measureText(text).width;
     names.push({
       text,
       font,
       alpha,
-      x: sx,
+      x: insideX(sx, wide, width),
       y: sy + r + 6,
-      width: ctx.measureText(text).width,
+      width: wide,
       height: size * 1.2,
       // Where names compete for room, the closest match keeps its own.
       priority: p.node.match ?? 0,
@@ -1779,8 +1781,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
     // One step back along the trail, or out of exploration entirely when
     // this is where it started (EXP-REQ-19).
     const before = back(state);
-    if (before) host.onBack(currentAnchor(before).name);
-    else host.onExit();
+    host.onBack(before ? currentAnchor(before).name : null);
   }, { signal });
   exitBtn?.addEventListener("click", () => host.onExit(), { signal });
   function openPanel(open: boolean) {

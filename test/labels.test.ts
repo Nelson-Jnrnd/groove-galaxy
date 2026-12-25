@@ -1,7 +1,7 @@
 /** Names on the canvas: which are drawn when there isn't room for all. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fitLabels, shorten, type LabelBox } from "../src/lib/labels.ts";
+import { fitLabels, insideX, shorten, type LabelBox } from "../src/lib/labels.ts";
 
 const box = (x: number, priority: number, always = false): LabelBox => ({
   x,
@@ -46,4 +46,12 @@ test("a long name is cut by whole characters, a short one is left alone", () => 
   assert.equal(shorten("Justice"), "Justice");
   assert.equal(shorten("abcdefghij", 5), "abcd…");
   assert.equal(shorten("🎵🎵🎵🎵", 3), "🎵🎵…");
+});
+
+test("a name near an edge is moved inside, one off the canvas is not", () => {
+  assert.equal(insideX(200, 100, 400), 200);
+  assert.equal(insideX(10, 100, 400), 56);
+  assert.equal(insideX(395, 100, 400), 344);
+  assert.equal(insideX(-20, 100, 400), -20);
+  assert.equal(insideX(10, 900, 400), 200);
 });

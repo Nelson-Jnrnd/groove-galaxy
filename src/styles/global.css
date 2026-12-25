@@ -177,7 +177,7 @@ p { margin: 0; }
   background: var(--bg);
   touch-action: none;   /* pan/pinch belong to the map (REQ-21) */
 }
-.stage__canvas { display: block; width: 100%; height: 100%; }
+.stage__canvas { position: absolute; inset: 0; display: block; }
 
 /* ---------- loading / empty veil ---------- */
 .stage__veil {
@@ -335,8 +335,14 @@ p { margin: 0; }
   border-radius: 10px;
   backdrop-filter: blur(10px);
   overflow: hidden;
+  /* However short the map is, the button that closes the list stays on it. */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 2 * var(--pad));
 }
+.legend[hidden] { display: none; }
 .legend__toggle {
+  flex: 0 0 auto;
   width: 100%;
   display: flex;
   align-items: center;
@@ -1393,4 +1399,30 @@ p { margin: 0; }
   .explore__zoom { display: none; }
   .explore__actions { justify-content: flex-end; }
   .controls .finder { flex-basis: 6rem; }
+}
+
+/* The exploration box can sit at the right-hand end of its bar. */
+@media (min-width: 44.01rem) {
+  .finder--explore .finder__results { left: auto; right: 0; }
+}
+
+/* Small screens: the timeline's own lines give way to the map, and the page
+   scrolls rather than squeezing it. */
+@media (max-width: 44rem), (max-height: 30rem) {
+  .timeline__summary { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .timeline__fact { flex: 0 0 auto; max-width: none; }
+  .timeline:has(.timeline__summary:not(:empty)) .timeline__status { display: none; }
+  .app:has(.timeline:not([hidden])) { height: auto; min-height: calc(100dvh - 3.25rem); }
+  .app:has(.timeline:not([hidden])) .stage { min-height: max(18rem, 60dvh); }
+  .app:has(.timeline:not([hidden])) .caption__scope { display: none; }
+  /* A cover beside the name instead of above it. */
+  .detail__art {
+    float: left;
+    width: 3.25rem;
+    height: 3.25rem;
+    margin: 0 0.8rem 0.4rem 0;
+  }
+  .detail__tags,
+  .detail__temporal,
+  .detail__links { clear: left; }
 }

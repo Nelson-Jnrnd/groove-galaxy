@@ -769,6 +769,11 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     }
   }, { signal });
 
+  // The row of frames is a different width now; keep the shown one in it.
+  window.addEventListener("resize", () => {
+    buttons.get(selected)?.scrollIntoView({ block: "nearest", inline: "center" });
+  }, { signal });
+
   function setLoadedStatus() {
     if (!status) return;
     const incomplete = ordered.filter((f) => !f.complete).length;
