@@ -46,6 +46,9 @@ const DEFAULT_USER = "NestorDHCP";
           <div class="veil__pulse" aria-hidden="true"></div>
           <p class="quiet" id="veil-text" role="status">Reading the scrobbles…</p>
           <p class="quiet veil__sub" id="veil-sub" hidden></p>
+          <button type="button" class="veil__retry" id="veil-again" hidden>
+            Try again
+          </button>
           <button type="button" class="veil__retry" id="veil-retry" hidden>
             Try another account
           </button>
@@ -105,6 +108,14 @@ const DEFAULT_USER = "NestorDHCP";
           <button type="button" class="zoom__btn" id="zoom-in" aria-label="Zoom in">+</button>
           <button type="button" class="zoom__btn zoom__btn--wide" id="reset" title="Reset the view">
             reset
+          </button>
+          <button
+            type="button"
+            class="zoom__btn zoom__btn--wide"
+            id="save"
+            title="Save this view as an image"
+          >
+            save
           </button>
         </div>
       </div>
@@ -174,10 +185,30 @@ const DEFAULT_USER = "NestorDHCP";
       <div class="explore" id="explore" hidden>
         <div class="explore__bar">
           <nav class="trail" id="explore-trail" aria-label="Exploration trail"></nav>
+          <div class="finder finder--explore">
+            <label class="sr-only" for="explore-search">Go to any artist</label>
+            <input
+              id="explore-search"
+              class="finder__input"
+              type="search"
+              placeholder="Go to any artist…"
+              autocomplete="off"
+              spellcheck="false"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="explore-results"
+              aria-autocomplete="list"
+            />
+            <ul class="finder__results" id="explore-results" role="listbox" aria-label="Matching artists" hidden></ul>
+          </div>
           <div class="explore__actions">
             <!-- The period this exploration inherited (§18): which Galaxy
                  "beyond your Galaxy" is measured against. -->
             <p class="explore__period quiet" id="explore-period"></p>
+            <div class="explore__zoom" role="group" aria-label="Zoom">
+              <button type="button" class="explore__btn" id="explore-zoom-out" aria-label="Zoom out">−</button>
+              <button type="button" class="explore__btn" id="explore-zoom-in" aria-label="Zoom in">+</button>
+            </div>
             <button
               type="button"
               class="explore__btn"
@@ -193,7 +224,10 @@ const DEFAULT_USER = "NestorDHCP";
             </button>
           </div>
         </div>
-        <p class="explore__status quiet" id="explore-status" role="status"></p>
+        <div class="explore__status quiet" id="explore-status-box" hidden>
+          <span id="explore-status" role="status"></span>
+          <button type="button" class="explore__btn" id="explore-retry" hidden>Try again</button>
+        </div>
       </div>
 
       <!-- Opt-in artist detail: closed until "Artist info" is pressed, so it
@@ -223,6 +257,10 @@ const DEFAULT_USER = "NestorDHCP";
           <button type="button" class="timeline__btn timeline__btn--play" id="timeline-play" aria-pressed="false">▶ Play</button>
           <button type="button" class="timeline__btn" id="timeline-next" aria-label="Next year">▶</button>
         </div>
+        <div class="timeline__resolution" role="group" aria-label="Step size">
+          <button type="button" class="timeline__frame" id="timeline-years" aria-pressed="true">Years</button>
+          <button type="button" class="timeline__frame" id="timeline-months" aria-pressed="false">Months</button>
+        </div>
         <ul class="timeline__frames" id="timeline-frames" aria-label="Years"></ul>
         <button type="button" class="timeline__exit" id="timeline-exit">Exit timeline</button>
       </div>
@@ -235,6 +273,14 @@ const DEFAULT_USER = "NestorDHCP";
       <p class="caption__scope" id="caption-scope">&nbsp;</p>
       <p class="caption__meta">
         <span id="caption-asof"></span>
+        <button
+          type="button"
+          class="caption__link"
+          id="refresh"
+          title="Read the play counts from Last.fm again"
+        >
+          Refresh
+        </button>
         <button type="button" class="caption__link" id="account-open">
           Map another account
         </button>
@@ -330,9 +376,9 @@ const DEFAULT_USER = "NestorDHCP";
 
           <dt>The colours</dt>
           <dd>
-            Groups are found by passing labels around the same similarity
-            links until they settle — an outcome of the data, not a set of
-            buckets defined in advance. Each group's name is simply the
+            Groups are found by looking for sets of artists linked to each
+            other more than to the rest of the map — an outcome of the data,
+            not a set of buckets defined in advance. Each group's name is simply the
             Last.fm tag most distinctive to the artists that landed in it.
             Grey bubbles are artists with no strong tie to anything else here.
           </dd>
@@ -353,6 +399,8 @@ const DEFAULT_USER = "NestorDHCP";
             colours are worked out once for the whole timeline and then held
             still: when a year changes, what changes is how much each artist
             was played, because that is the only thing that actually changed.
+            Months work the same way, and are rougher: with only four or five
+            weeks in each, one that straddles two months weighs more.
           </dd>
 
           <dt>Going beyond the map</dt>

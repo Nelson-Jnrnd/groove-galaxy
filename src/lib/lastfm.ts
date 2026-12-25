@@ -7,6 +7,7 @@
  * (tags, cover art) can never starve the thing the map is waiting on.
  */
 import * as cache from "./cache.ts";
+import { PERIODS } from "./period.ts";
 
 const ENDPOINT = "https://ws.audioscrobbler.com/2.0/";
 
@@ -107,6 +108,37 @@ export class LastFmError extends Error {
 export const RATE_LIMITED = 29;
 /** …and for "no such user", which is a normal thing for a visitor to hit. */
 export const USER_NOT_FOUND = 6;
+/** The same number, when the thing that doesn't exist is an artist. */
+const ARTIST_NOT_FOUND = 6;
+/** "Operation failed", "service offline", "temporarily unavailable". */
+const TRANSIENT = new Set([8, 11, 16]);
+/**
+ * How long one request may take. Without a limit, a connection that opens
+ * and then says nothing holds its place in the pool for good, and the map
+ * waits on it forever at "Placing artists — 298 of 300".
+ */
+const TIMEOUT_MS = 12000;
+
+/** One request, given up on after `TIMEOUT_MS` — headers and body both. */
+async function request(
+  url: string,
+): Promise<{ res: Response; body: Record<string, unknown> | null }> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { signal: abort.signal });
+    const text = await res.text();
+    let body: Record<string, unknown> | null = null;
+    try {
+      body = JSON.parse(text) as Record<string, unknown>;
+    } catch {
+      body = null;
+    }
+    return { res, body };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -122,23 +154,33 @@ async function call(
     });
 
     for (let attempt = 0; ; attempt++) {
-      const res = await fetch(`${ENDPOINT}?${query}`);
+      let answer: Awaited<ReturnType<typeof request>>;
+      try {
+        answer = await request(`${ENDPOINT}?${query}`);
+      } catch (err) {
+        // A dropped connection is usually over by the next try. A timeout
+        // has already cost twelve seconds, so it only gets one more.
+        const timedOut = err instanceof Error && err.name === "AbortError";
+        if (attempt < (timedOut ? 1 : 2)) {
+          await sleep(500 * Math.pow(2, attempt));
+          continue;
+        }
+        throw err;
+      }
+      const { res, body } = answer;
 
       // Last.fm reports application errors in the body, sometimes alongside
       // HTTP 200 and sometimes not, so the body is the authority and the
       // status is only the fallback.
-      let body: Record<string, unknown> | null = null;
-      try {
-        body = (await res.json()) as Record<string, unknown>;
-      } catch {
-        body = null;
-      }
-
       if (body && typeof body.error === "number") {
         // Being throttled is not a failure, it is a request to slow down.
         // Backing off beats failing a map the visitor is watching build.
         if (body.error === RATE_LIMITED && attempt < 4) {
           await sleep(700 * Math.pow(2, attempt));
+          continue;
+        }
+        if (TRANSIENT.has(body.error) && attempt < 2) {
+          await sleep(500 * Math.pow(2, attempt));
           continue;
         }
         throw new LastFmError(String(body.message), body.error);
@@ -155,6 +197,24 @@ async function call(
       return body;
     }
   }, priority);
+}
+
+/**
+ * A question about one artist, where "never heard of them" is an answer
+ * rather than a failure. Everything else still throws: a failure that is
+ * turned into an empty answer gets cached as one, and then a moment's bad
+ * connection leaves the map without names or covers long after it is over.
+ */
+async function askArtist(
+  params: Record<string, string>,
+  priority: Priority,
+): Promise<Record<string, unknown> | null> {
+  try {
+    return await call(params, priority);
+  } catch (err) {
+    if (err instanceof LastFmError && err.code === ARTIST_NOT_FOUND) return null;
+    throw err;
+  }
 }
 
 /** Last.fm returns a bare object rather than an array for single results. */
@@ -227,10 +287,11 @@ export async function similar(
     // strength of this answer — "nobody sounds like them" is a destination,
     // "the request didn't come back" is a retry — and caching a failure as
     // an empty list would make a moment's trouble stick for a month.
-    const data = await call(
+    const data = await askArtist(
       { method: "artist.getsimilar", artist, autocorrect: "1", limit: "100" },
       urgent ? "urgent" : "normal",
     );
+    if (!data) return [];
     const block = data.similarartists as { artist?: unknown } | undefined;
     return list<{ name?: string; match?: string }>(block?.artist)
       .map((a) => ({ name: (a.name || "").trim(), match: Number(a.match) }))
@@ -242,6 +303,16 @@ export async function similar(
 }
 
 /**
+ * Tags people use as bookmarks rather than descriptions. "seen live" is the
+ * most common one on Last.fm, and it would otherwise become the name of a
+ * group, or a style with its own slice of an artist's System.
+ */
+const NOT_A_STYLE =
+  /^(seen live|seen|live|under \d+ listeners|favou?rites?|favou?rite (artists?|bands?)|my (favou?rites?|music)|love|loved|awesome|amazing|beautiful|cool|good|great|best|spotify|albums i own|check out|to listen|all|music|artists?|bands?)$/;
+
+export const isStyleTag = (tag: string) => !NOT_A_STYLE.test(tag);
+
+/**
  * Top tags, used to name the emergent groups (background work) and, in
  * Exploration Mode, an artist's own style wedge (urgent: it's on screen
  * right now, not enriching something already usable in the background).
@@ -250,11 +321,11 @@ export async function tags(
   artist: string,
   { urgent = false }: { urgent?: boolean } = {},
 ): Promise<string[]> {
-  return cached("tags", artist, async () => {
-    const data = await call(
+  const all = await cached("tags", artist, async () => {
+    const data = await askArtist(
       { method: "artist.gettoptags", artist, autocorrect: "1" },
       urgent ? "urgent" : "background",
-    ).catch(() => null);
+    );
     if (!data) return [];
     const block = data.toptags as { tag?: unknown } | undefined;
     return list<{ name?: string; count?: string }>(block?.tag)
@@ -263,6 +334,8 @@ export async function tags(
       .filter(Boolean)
       .slice(0, 8);
   });
+  // Filtered on the way out, so lists cached earlier are cleaned up too.
+  return all.filter(isStyleTag);
 }
 
 /**
@@ -276,10 +349,10 @@ export async function listeners(
   { urgent = false }: { urgent?: boolean } = {},
 ): Promise<number> {
   return cached("listeners", artist, async () => {
-    const data = await call(
+    const data = await askArtist(
       { method: "artist.getinfo", artist, autocorrect: "1" },
       urgent ? "urgent" : "background",
-    ).catch(() => null);
+    );
     if (!data) return 0;
     const block = data.artist as { stats?: { listeners?: string } } | undefined;
     return Number(block?.stats?.listeners) || 0;
@@ -296,7 +369,7 @@ export async function artwork(
   { urgent = false }: { urgent?: boolean } = {},
 ): Promise<string> {
   return cached("art", artist, async () => {
-    const data = await call(
+    const data = await askArtist(
       {
         method: "artist.gettopalbums",
         artist,
@@ -304,7 +377,7 @@ export async function artwork(
         limit: "6",
       },
       urgent ? "urgent" : "background",
-    ).catch(() => null);
+    );
     if (!data) return "";
     const block = data.topalbums as { album?: unknown } | undefined;
     for (const album of list<{ image?: { "#text"?: string }[] }>(block?.album)) {
@@ -317,6 +390,36 @@ export async function artwork(
     }
     return "";
   });
+}
+
+/**
+ * Artists by name, for travelling to one that isn't on screen. Not cached:
+ * it answers half-typed words, and nobody types the same half twice.
+ */
+export async function searchArtists(query: string, limit = 6): Promise<string[]> {
+  const data = await call(
+    { method: "artist.search", artist: query, limit: String(limit) },
+    "urgent",
+  );
+  const results = data.results as
+    | { artistmatches?: { artist?: unknown } }
+    | undefined;
+  return list<{ name?: string }>(results?.artistmatches?.artist)
+    .map((a) => (a.name || "").trim())
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
+/**
+ * Drop what is remembered about one account's own listening, so the next
+ * build reads it again. What it leaves alone is everything that isn't
+ * personal, which is nearly all of the cost of a map.
+ */
+export async function forgetListening(user: string, limit: number): Promise<void> {
+  await Promise.all([
+    ...PERIODS.map((p) => cache.remove("top", `${user}|${p.value}|${limit}`)),
+    cache.remove("charts", user),
+  ]);
 }
 
 /* ─── the historical calls (Taste Evolution) ─────────────────────────── */
@@ -368,9 +471,9 @@ export async function firstScrobble(user: string): Promise<number> {
     const head = await call(
       { method: "user.getrecenttracks", user, limit: "1" },
       "normal",
-    ).catch(() => null);
+    );
     const attr = (
-      head?.recenttracks as { "@attr"?: { totalPages?: string } } | undefined
+      head.recenttracks as { "@attr"?: { totalPages?: string } } | undefined
     )?.["@attr"];
     const pages = Number(attr?.totalPages) || 0;
     if (pages < 1) return 0;
@@ -383,9 +486,9 @@ export async function firstScrobble(user: string): Promise<number> {
         page: String(pages),
       },
       "normal",
-    ).catch(() => null);
+    );
     const track = list<{ date?: { uts?: string } }>(
-      (tail?.recenttracks as { track?: unknown } | undefined)?.track,
+      (tail.recenttracks as { track?: unknown } | undefined)?.track,
     )[0];
     // A track with no date is the one playing right now, which cannot be the
     // oldest unless it is also the only one — either way, 0 means "don't

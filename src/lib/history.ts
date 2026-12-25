@@ -66,6 +66,40 @@ export function frameLabel(id: string): string {
   return month ? `${MONTHS[Number(month) - 1]} ${year}` : year;
 }
 
+/** The same, short enough for a row of eighty-odd buttons: "Aug 24". */
+export function frameShort(id: string): string {
+  const [year, month] = id.split("-");
+  return month ? `${MONTHS[Number(month) - 1].slice(0, 3)} ${year.slice(2)}` : year;
+}
+
+export const resolutionOf = (id: string | null): Resolution =>
+  id && id.includes("-") ? "month" : "year";
+
+/**
+ * The frame to open for a requested one, out of those that exist.
+ *
+ * A link can name a year from before the account existed, and switching from
+ * years to months asks for a month nobody chose. Both mean "around here", so
+ * the closest frame is the answer. `ids` is oldest first; a tie goes to the
+ * later frame.
+ */
+export function nearestFrame(ids: string[], wanted: string): string | null {
+  const months = (id: string) => {
+    const [year, month] = id.split("-").map(Number);
+    return year * 12 + (month || 1);
+  };
+  let best: string | null = null;
+  let distance = Infinity;
+  for (const id of ids) {
+    const d = Math.abs(months(id) - months(wanted));
+    if (d <= distance) {
+      best = id;
+      distance = d;
+    }
+  }
+  return best;
+}
+
 /** Group the account's weeks into frames, oldest frame first. */
 export function groupWeeks(
   weeks: ChartWeek[],

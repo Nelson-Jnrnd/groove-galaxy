@@ -278,7 +278,10 @@ export function group(artists: Artist[], adj: Neighbour[][]): Cluster[] {
   const labels = louvain(artists.length, adj);
   const groups = new Map<number, number[]>();
   for (let i = 0; i < artists.length; i++) {
-    const key = adj[i].length ? labels[i] : -1;
+    // An artist linked to nobody belongs to no group. Having that in common
+    // with a few others doesn't make them alike.
+    if (!adj[i].length) continue;
+    const key = labels[i];
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(i);
   }

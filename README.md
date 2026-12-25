@@ -54,6 +54,7 @@ src/
 │   ├── history.ts         # weekly charts → calendar frames
 │   ├── temporal.ts        # temporal universe, per-year state, derived facts
 │   ├── explore.ts         # galaxy vs frontier, systems, trails, placement
+│   ├── labels.ts          # which names fit on the canvas without colliding
 │   └── build.ts           # orchestrates a live build, emitting as it goes
 ├── layouts/BaseLayout.astro
 ├── components/SiteHeader.astro
@@ -61,7 +62,9 @@ src/
 ├── scripts/
 │   ├── map.ts             # rendering, interaction, and which view is on screen
 │   ├── timeline.ts        # the temporal controller (loaded only on demand)
-│   └── explorer.ts        # System View: travelling outward (also on demand)
+│   ├── explorer.ts        # System View: travelling outward (also on demand)
+│   ├── finder.ts          # the search box both of them use
+│   └── panel.ts           # rewriting a panel without losing the reader's place
 └── styles/global.css
 
 test/                      # node --test, no browser: the arithmetic and the URLs
@@ -182,6 +185,35 @@ Frames are trimmed to the span the account actually listened in — Last.fm
 hands back a chart for every week since registration, including the years
 before anything was played. Quiet years *inside* that span stay, because a
 quiet year is a real thing to see.
+
+**Months.** The *Years / Months* switch in the timeline bar opens the same
+history at monthly resolution (`?view=timeline&month=2024-08`). The weeks are
+already in the cache by then, so it costs no new chart requests. A month is
+only four or five weeks, so a week that straddles two of them weighs more
+than one that straddles two years.
+
+## When Last.fm doesn't answer
+
+Every request has twelve seconds. A dropped connection is tried three times,
+a timeout twice, and "temporarily unavailable" three times. A request that
+still fails is a failure: it is never stored as an empty answer, so a bad
+connection can't leave a map without group names for the next month. Real
+empty answers (an artist without tags or covers) are kept for a day.
+
+A period or timeline that fails to load leaves the map on screen as it was,
+and picking the current view again while another is loading calls that other
+one off.
+
+## Saving and refreshing
+
+**save** writes the current view to a PNG, with the account and the period
+underneath. Covers are requested again with CORS for it, since a canvas with
+other sites' images on it can't be read; any that are refused are drawn as
+plain bubbles.
+
+**Refresh**, in the caption strip, forgets the account's own play counts and
+reads them again. Otherwise they are kept for up to six hours. Similarity,
+tags and covers aren't touched.
 
 ## The cache
 
@@ -319,6 +351,10 @@ the period you picked, and is not evidence that anybody has never listened
 to them. The frontier's visual language is a neutral fill and a dashed rim
 rather than another hue, so the distinction survives greyscale.
 
+The search box in the bar goes to any artist: the ones on screen and in the
+Galaxy first, then whatever Last.fm finds by that name. The map's own search
+offers those too, as artists beyond the map.
+
 The trail along the top is the answer to *how do I get back*: every hop
 appends to it, every entry is clickable, Back walks it, browser Back walks
 it too, and "Return to Galaxy" restores the map — still built, still framed
@@ -395,19 +431,10 @@ years. It only ever happens when a visitor explicitly asks for it.)
 
 ## Still to do
 
-- **Searching while exploring.** In a system, the search box steps aside:
-  the map's search selects bubbles on a map that is not currently on screen.
-  Searching the loaded exploration graph — and, later, any Last.fm artist —
-  is the obvious next thing (exploration spec §16).
-
 - **Exploring a year.** Exploration runs from rolling-period maps only. The
   timeline holds its artist universe and its geography still on purpose, so
   "the artists around my 2018 galaxy" is a different question and deserves
   its own design (exploration spec §19).
-
-- **Monthly resolution.** The data model already carries frame ids of the
-  shape `2024-08`, the URL parser already accepts `?month=`, and
-  `history.ts` aggregates at either resolution — only the UI is missing.
 
 - **Add the link on the personal site.** `/music` needs a link out to this
   map (REQ-27). It lives in a different repository

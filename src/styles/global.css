@@ -278,6 +278,7 @@ p { margin: 0; }
 .finder__dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; flex: 0 0 auto; }
 .finder__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finder__plays { font-family: var(--mono); font-size: 0.68rem; color: var(--text-faint); flex: 0 0 auto; }
+.finder__dot--beyond { border: 1px dashed var(--text-dim); }
 .finder__empty { padding: 0.5rem; font-size: 0.82rem; color: var(--text-faint); }
 
 .zoom { display: flex; gap: 0.35rem; flex: 0 0 auto; }
@@ -298,6 +299,7 @@ p { margin: 0; }
   backdrop-filter: blur(8px);
   transition: color 0.15s ease, border-color 0.15s ease;
 }
+.zoom__btn:disabled { opacity: 0.4; cursor: default; }
 .zoom__btn--wide { font-size: 0.72rem; letter-spacing: 0.06em; }
 .zoom__btn:hover { color: var(--text); border-color: var(--border-strong); }
 
@@ -688,6 +690,14 @@ p { margin: 0; }
 .timeline__fact { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .timeline__fact--quiet { color: var(--text-faint); }
 
+/* Months run to dozens of buttons; the row scrolls, the rest stays put. */
+.timeline__resolution {
+  display: flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+}
+
 /* The artist panel, in a year (§37) */
 .detail__temporal {
   margin-top: 0.6rem;
@@ -808,7 +818,7 @@ p { margin: 0; }
   }
   .legend { width: min(13rem, 55vw); }
   .controls { gap: 0.4rem; }
-  .finder { flex: 1 1 auto; }
+  .finder { flex: 1 1 8rem; }
   .zoom__btn { min-width: 1.95rem; height: 1.95rem; padding: 0 0.4rem; }
   /* The inclusion rule still has to be legible (REQ-3), but it must not eat
      a quarter of a phone screen — the full sentence is in the method note. */
@@ -987,13 +997,31 @@ p { margin: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .cluster { animation: panel-in 0.18s ease both; }
 }
+.cluster__top { display: flex; align-items: center; gap: 0.25rem; padding-right: 1.6rem; }
+.cluster__step {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding: 0.2rem 0.5rem;
+  color: var(--text-dim);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.2;
+}
+.cluster__step:hover { color: var(--text); border-color: var(--border-strong); }
+/* The region panel stands where the legend does. It has its own way to the
+   next group, so the legend steps aside instead of showing through. */
+.stage:has(.cluster:not([hidden])) .legend { display: none; }
 .cluster__kicker {
+  margin-right: auto;
   font-family: var(--mono);
   font-size: 0.66rem;
   letter-spacing: 0.11em;
   text-transform: uppercase;
   color: var(--green);
-  padding-right: 1.6rem;
 }
 .cluster__title {
   display: flex;
@@ -1207,6 +1235,9 @@ p { margin: 0; }
 .trail__sep { color: var(--text-faint); font-size: 0.8rem; flex: 0 0 auto; }
 
 .explore__status {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
   width: fit-content;
   max-width: 100%;
   padding: 0.25rem 0.5rem;
@@ -1215,7 +1246,13 @@ p { margin: 0; }
   font-size: 0.78rem;
 }
 
-.detail--explore { top: calc(var(--pad) + 5.5rem); }
+.detail--explore {
+  top: calc(var(--pad) + 3.9rem);
+  max-height: calc(100% - 3.9rem - 2 * var(--pad));
+}
+.explore__zoom { display: flex; gap: 0.25rem; }
+.finder--explore { flex: 0 1 15rem; }
+.finder--explore .finder__input { padding: 0.32rem 0.6rem; font-size: 0.82rem; }
 .near__badge {
   font-family: var(--mono);
   font-size: 0.6rem;
@@ -1248,5 +1285,14 @@ p { margin: 0; }
     width: auto;
     max-height: 46%;
   }
-  .trail__step { max-width: 7rem; }
+  .trail__step { max-width: 9rem; }
+  /* The bar becomes rows of its own: where you are, where to go, and the
+     buttons, which have to stay on one line. */
+  .trail { flex: 1 1 100%; }
+  .finder--explore { flex: 1 1 100%; }
+  .explore__period { display: none; }
+  .explore { grid-template-columns: minmax(0, 1fr); }
+  .explore__actions { flex: 1 1 100%; margin-left: 0; gap: 0.25rem; }
+  .explore__zoom { margin-right: auto; }
+  .explore__btn { padding: 0.55rem 0.45rem; font-size: 0.66rem; white-space: nowrap; }
 }

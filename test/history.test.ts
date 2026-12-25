@@ -11,11 +11,14 @@ import {
   aggregateFrame,
   frameIdOf,
   frameLabel,
+  frameShort,
   frameKey,
   groupWeeks,
   isSettled,
   loadOrder,
   midpoint,
+  nearestFrame,
+  resolutionOf,
   type WeekChart,
 } from "../src/lib/history.ts";
 import { weeksSince, type ChartWeek } from "../src/lib/lastfm.ts";
@@ -183,4 +186,29 @@ test("only a finished, complete year is kept", () => {
     chart(week("2026-01-05T00:00:00Z", "2026-01-12T00:00:00Z"), [["Muse", 3]]),
   ]);
   assert.equal(isSettled(running, now), false, "a year still being played");
+});
+
+/* ─── opening a frame that may not exist ─────────────────────────────── */
+
+test("a frame that exists is the one that opens", () => {
+  assert.equal(nearestFrame(["2019", "2020", "2021"], "2020"), "2020");
+});
+
+test("a year outside the listening opens the closest one", () => {
+  assert.equal(nearestFrame(["2019", "2020", "2021"], "2005"), "2019");
+  assert.equal(nearestFrame(["2019", "2020", "2021"], "2040"), "2021");
+  assert.equal(nearestFrame([], "2020"), null);
+});
+
+test("switching to months lands inside the year, or as near as it gets", () => {
+  assert.equal(nearestFrame(["2020-11", "2020-12", "2021-01"], "2020-12"), "2020-12");
+  assert.equal(nearestFrame(["2026-01", "2026-02", "2026-03"], "2026-12"), "2026-03");
+});
+
+test("a frame id says which resolution it belongs to", () => {
+  assert.equal(resolutionOf(null), "year");
+  assert.equal(resolutionOf("2024"), "year");
+  assert.equal(resolutionOf("2024-08"), "month");
+  assert.equal(frameShort("2024-08"), "Aug 24");
+  assert.equal(frameShort("2024"), "2024");
 });

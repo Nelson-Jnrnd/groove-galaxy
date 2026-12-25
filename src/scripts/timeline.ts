@@ -15,6 +15,7 @@
  */
 import {
   attachNeighbours,
+  EmptyHistoryError,
   enrich,
   gatherSimilarity,
   group,
@@ -24,7 +25,13 @@ import {
   type Cluster,
 } from "../lib/build.ts";
 import * as cache from "../lib/cache.ts";
-import { loadHistory, type TemporalFrame } from "../lib/history.ts";
+import {
+  frameShort,
+  loadHistory,
+  nearestFrame,
+  resolutionOf,
+  type TemporalFrame,
+} from "../lib/history.ts";
 import * as api from "../lib/lastfm.ts";
 import { adjacency, type Point } from "../lib/layout.ts";
 import {
@@ -42,6 +49,7 @@ import {
 } from "../lib/temporal.ts";
 import { announce, type BootOptions, type MapView } from "./map.ts";
 import type { ViewState } from "../lib/viewstate.ts";
+import { keyIsTaken } from "./panel.ts";
 
 /* ─── cadence (§30) ──────────────────────────────────────────────────── */
 
@@ -49,6 +57,8 @@ import type { ViewState } from "../lib/viewstate.ts";
 const TRANSITION_MS = 750;
 /** …and the pause on the year itself before moving on. */
 const HOLD_MS = 1100;
+/** Months come by the dozen, so each one gets less time. */
+const HOLD_MONTH_MS = 250;
 /** §44 — how far a bubble may be nudged from its reference position. */
 const MAX_OFFSET = 24;
 
@@ -71,6 +81,8 @@ export interface TimelineHost {
   state: ViewState;
   /** True once the visitor has moved on and this timeline is history. */
   stale: () => boolean;
+  /** Aborted when the visitor leaves before the timeline is on screen. */
+  signal: AbortSignal;
   boot: (
     artists: Artist[],
     meta: BuildMeta,
@@ -78,9 +90,24 @@ export interface TimelineHost {
   ) => MapView;
   adopt: (view: MapView, frame: string) => void;
   onFrame: (frame: string) => void;
+  /** Open a frame of the other resolution, which is another timeline. */
+  onFrameRequest: (frame: string) => void;
   onExit: () => void;
   onError: (err: unknown) => void;
 }
+
+/**
+ * Which timeline the bar under the map belongs to. Going from years to
+ * months starts a second one while the first is still on screen, and there
+ * is only one bar: the newer one takes it, and hands it back if it is called
+ * off before it has anything to show.
+ */
+interface BarOwner {
+  readonly torn: boolean;
+  pause(): void;
+  takeBack(): void;
+}
+let barOwner: BarOwner | null = null;
 
 export async function startTimeline(host: TimelineHost): Promise<void> {
   const { state, stale } = host;
@@ -113,12 +140,58 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     stopPlayback();
     if (transition) cancelAnimationFrame(transition);
     life.abort();
+    if (barOwner !== mine) return;
+    if (before && !before.torn) {
+      barOwner = before;
+      before.takeBack();
+      return;
+    }
+    barOwner = null;
     if (bar) bar.hidden = true;
     if (frameList) frameList.replaceChildren();
     if (summaryEl) summaryEl.replaceChildren();
   }
 
+  const before = barOwner;
+  const mine: BarOwner = {
+    get torn() {
+      return torn;
+    },
+    pause: () => stopPlayback(),
+    takeBack() {
+      renderFrameButtons(ids);
+      labelUnit();
+      setPlayEnabled(ready);
+      setLoadedStatus();
+      if (ready) show(selected, { animate: false });
+    },
+  };
+  before?.pause();
+  barOwner = mine;
+
   const gone = () => torn || stale();
+  // The shell goes up before there is a map to own it. If the visitor leaves
+  // in between, no map will ever take it down.
+  host.signal.addEventListener("abort", teardown, { once: true, signal });
+
+  const resolution = resolutionOf(state.frame);
+  const unit = resolution === "month" ? "month" : "year";
+  /** Every frame is in hand and can be moved to. */
+  let ready = false;
+
+  const yearsBtn = $<HTMLButtonElement>("timeline-years");
+  const monthsBtn = $<HTMLButtonElement>("timeline-months");
+  function labelUnit() {
+    yearsBtn?.setAttribute("aria-pressed", String(unit === "year"));
+    monthsBtn?.setAttribute("aria-pressed", String(unit === "month"));
+    prevBtn?.setAttribute("aria-label", `Previous ${unit}`);
+    nextBtn?.setAttribute("aria-label", `Next ${unit}`);
+    frameList?.setAttribute("aria-label", unit === "month" ? "Months" : "Years");
+  }
+  labelUnit();
+  setPlayEnabled(false);
+  if (frameList) frameList.replaceChildren();
+  if (summaryEl) summaryEl.replaceChildren();
 
   // §34.3 — the shell appears at once, so nobody is left looking at a blank
   // canvas wondering whether anything is happening.
@@ -140,6 +213,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   let frames: Map<string, TemporalFrame>;
   try {
     frames = await loadHistory(state.user, {
+      resolution,
       selected: state.frame || undefined,
       cancelled: gone,
       events: {
@@ -150,7 +224,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
         onFrame(frame, loaded, total) {
           if (gone()) return;
           if (status) {
-            status.textContent = `Reading ${frame.label} — ${loaded} of ${total} years`;
+            status.textContent = `Reading ${frame.label} — ${loaded} of ${total} ${unit}s`;
           }
         },
       },
@@ -174,7 +248,12 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   const last = all.findLastIndex((f) => f.totalPlays > 0);
   if (first === -1) {
     teardown();
-    host.onError(new Error("no historical charts"));
+    // Nothing played and nothing read are different answers.
+    host.onError(
+      all.some((f) => f.missing > 0)
+        ? new Error("no weekly chart could be read")
+        : new EmptyHistoryError(state.user),
+    );
     return;
   }
   const ordered = all.slice(first, last + 1);
@@ -184,9 +263,8 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   renderFrameButtons(ids);
 
   let selected =
-    state.frame && frames.has(state.frame)
-      ? state.frame
-      : withListening[withListening.length - 1].id;
+    (state.frame && nearestFrame(ids, state.frame)) ||
+    withListening[withListening.length - 1].id;
 
   /* ── 2. one universe, one graph, one layout ────────────────────────── */
 
@@ -287,7 +365,6 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   /** The stable geography every frame is drawn on (§20). */
   let base: Point[] = artists.map((a) => ({ x: a.x, y: a.y }));
   const working: Point[] = base.map((p) => ({ ...p }));
-  let ready = false;
 
   view.onSettled(() => {
     if (gone()) return;
@@ -325,7 +402,9 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "timeline__frame";
-      btn.textContent = id;
+      btn.textContent = frameShort(id);
+      // Until every frame has been read there is nothing to show for it.
+      btn.disabled = !ready;
       // TE-REQ-31 — which year is showing is a fact, not a colour.
       btn.setAttribute("aria-pressed", "false");
       btn.addEventListener("click", () => {
@@ -510,12 +589,12 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     view.setCaptionScope(
       `${state.user}'s Last.fm listening in ${frame.label}, reconstructed from ` +
         `Last.fm's weekly charts: ${plural(summary.activeArtists, "artist")} ` +
-        `played that year, sized by plays in ${frame.label}. Positions are the ` +
-        `same in every year — only the listening moves.`,
+        `played that ${unit}, sized by plays in ${frame.label}. Positions are the ` +
+        `same in every ${unit} — only the listening moves.`,
     );
     view.setStatus(
       `${frame.label} · ${plural(summary.totalPlays, "mapped play")}` +
-        (summary.complete ? "" : " · partial year"),
+        (summary.complete ? "" : ` · partial ${unit}`),
     );
   }
 
@@ -541,7 +620,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     if (!state_ || !state_.active) {
       add(`Not played in ${frame?.label || selected}.`);
     } else {
-      if (state_.rank) add(`#${state_.rank} artist this year on this map`);
+      if (state_.rank) add(`#${state_.rank} artist this ${unit} on this map`);
       if (state_.share) {
         add(`${(state_.share * 100).toFixed(1)}% of mapped listening`);
       }
@@ -587,9 +666,19 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     if (playBtn) playBtn.disabled = !on;
     if (prevBtn) prevBtn.disabled = !on;
     if (nextBtn) nextBtn.disabled = !on;
+    if (yearsBtn) yearsBtn.disabled = !on;
+    if (monthsBtn) monthsBtn.disabled = !on;
     for (const btn of buttons.values()) btn.disabled = !on;
   }
-  setPlayEnabled(false);
+
+  // The same years seen closer, or the same months from further away. The
+  // weeks have all been read by now, so neither costs another request.
+  yearsBtn?.addEventListener("click", () => {
+    if (unit === "month") host.onFrameRequest(selected.slice(0, 4));
+  }, { signal });
+  monthsBtn?.addEventListener("click", () => {
+    if (unit === "year") host.onFrameRequest(`${selected}-12`);
+  }, { signal });
 
   function stopPlayback() {
     playing = false;
@@ -601,6 +690,8 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     }
   }
 
+  const hold = unit === "month" ? HOLD_MONTH_MS : HOLD_MS;
+
   function advance() {
     if (!playing || gone()) return;
     const at = ids.indexOf(selected);
@@ -611,7 +702,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     show(ids[at + 1], { animate: true });
     // TE-REQ-17 — cadence is a constant, never a wait on the network: every
     // frame's data is already in hand before Play is enabled at all.
-    timer = window.setTimeout(advance, TRANSITION_MS + HOLD_MS);
+    timer = window.setTimeout(advance, TRANSITION_MS + hold);
   }
 
   playBtn?.addEventListener("click", () => {
@@ -628,7 +719,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     if (ids.indexOf(selected) >= ids.length - 1) {
       show(ids[0], { animate: false });
     }
-    timer = window.setTimeout(advance, HOLD_MS);
+    timer = window.setTimeout(advance, hold);
   }, { signal });
 
   // §32 / TE-REQ-18 — nothing moves until somebody presses Play, and with
@@ -637,12 +728,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   stopPlayback();
 
   window.addEventListener("keydown", (e) => {
-    if (
-      e.target instanceof HTMLElement &&
-      (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")
-    ) {
-      return;
-    }
+    if (keyIsTaken(e)) return;
     if (e.key === "ArrowRight" && e.shiftKey) {
       e.preventDefault();
       stopPlayback();
@@ -654,12 +740,14 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     }
   }, { signal });
 
-  if (status) {
+  function setLoadedStatus() {
+    if (!status) return;
     const incomplete = ordered.filter((f) => !f.complete).length;
     status.textContent =
-      `${ids.length} years from Last.fm's weekly charts` +
+      `${plural(ids.length, unit)} from Last.fm's weekly charts` +
       (incomplete
         ? ` · ${incomplete} with a week that could not be read`
         : "");
   }
+  setLoadedStatus();
 }

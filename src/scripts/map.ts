@@ -19,6 +19,7 @@ import {
   build,
   EmptyHistoryError,
   norm,
+  SELECTION,
   type Artist,
   type BuildMeta,
   type Cluster,
@@ -41,9 +42,12 @@ import {
   type Edge,
   type Point,
 } from "../lib/layout.ts";
+import { fitLabels, shorten, type LabelBox } from "../lib/labels.ts";
 import { PERIODS, periodInfo, type Period } from "../lib/period.ts";
 import { parseView, sameView, toSearch, type ViewState } from "../lib/viewstate.ts";
 import type { Explorer } from "./explorer.ts";
+import { fold, wireFinder } from "./finder.ts";
+import { isNarrow, keyIsTaken, rewriteInPlace } from "./panel.ts";
 
 /* ─── Constants ──────────────────────────────────────────────────────── */
 
@@ -108,13 +112,6 @@ const clamp = (v: number, lo: number, hi: number) =>
 
 const easeOut = (t: number) => 1 - Math.pow(1 - t, 3);
 
-/** Accent- and case-insensitive, for search matching. */
-const fold = (s: string) =>
-  s
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase();
-
 const plural = (n: number, one: string, many = one + "s") =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
@@ -132,8 +129,6 @@ function sized(url: string, size: string): string {
  */
 export const lastFmArtistUrl = (name: string) =>
   `https://www.last.fm/music/${encodeURIComponent(name)}`;
-
-
 
 /* ─── Entry point ────────────────────────────────────────────────────── */
 
@@ -169,6 +164,21 @@ export function start(): void {
   let current: MapView | null = null;
   /** Bumped on every view change; stale callbacks check it and give up. */
   let generation = 0;
+  /** The load that has nothing on screen yet, if there is one. */
+  let loading: AbortController | null = null;
+
+  /**
+   * Drop a load before it has drawn anything. What is on screen belongs to
+   * an earlier one and isn't touched.
+   */
+  function abandonLoad() {
+    if (!loading) return;
+    loading.abort();
+    loading = null;
+    generation++;
+    delete stage.dataset.busy;
+    current?.restoreStatus();
+  }
 
   /** REQ-24: never leave a blank canvas behind — say what happened. */
   function quiet(message: string, detail?: string) {
@@ -201,6 +211,10 @@ export function start(): void {
 
   const timelineEnter = document.getElementById("timeline-enter");
   timelineEnter?.addEventListener("click", () => {
+    if (showing?.mode === "timeline") {
+      go(showing); // already there; at most this calls off another load
+      return;
+    }
     // §41 — the rolling period is carried along untouched, so leaving the
     // timeline can put the visitor back where they came from.
     go({ ...wanted, mode: "timeline", frame: null });
@@ -214,18 +228,29 @@ export function start(): void {
    */
   function go(next: ViewState, replace = false) {
     const sameMap = Boolean(showing && sameView(next, showing));
-    if (sameMap && next.period === wanted.period && next.explore === wanted.explore) {
+    if (
+      sameMap &&
+      sameView(next, wanted) &&
+      next.period === wanted.period &&
+      next.explore === wanted.explore
+    ) {
       return;
     }
     wanted = next;
     const url = toSearch(next);
-    if (replace || location.search === url) history.replaceState(null, "", url);
-    else history.pushState(null, "", url);
+    if (replace || location.search === url) history.replaceState(history.state, "", url);
+    // Which System this entry was opened from, so Exploration Mode's own
+    // Back button can tell whether the browser's would lead there too.
+    else history.pushState({ from: showing?.explore ?? null }, "", url);
     // Travelling between Systems changes which neighbourhood is on screen,
     // not which Galaxy it hangs off — so the map underneath is left exactly
     // as it was, which is the whole of `Return to Galaxy` (EXP-REQ-19).
     if (sameMap) {
+      // Coming back to the map on screen while another is still on its way
+      // means that other one is no longer wanted.
+      abandonLoad();
       showing = next;
+      syncControls(next);
       syncExplore(next);
       return;
     }
@@ -236,6 +261,7 @@ export function start(): void {
     // TP-REQ-12 — Back and Forward are just another way of asking for a view.
     const next = parseView(location.search, defaultUser);
     if (showing && sameView(next, showing)) {
+      abandonLoad();
       wanted = next;
       showing = next;
       syncControls(next);
@@ -260,6 +286,7 @@ export function start(): void {
 
   /** Hand the stage over to a freshly built view, retiring the old one. */
   function adopt(view: MapView, state: ViewState) {
+    loading = null;
     if (current && current !== view) current.destroy();
     current = view;
     showing = state;
@@ -272,8 +299,16 @@ export function start(): void {
    * TP-REQ-19/20 — a period or timeline that refuses to load must not cost
    * the visitor the map they already had, nor their account.
    */
-  function failed(message: string, detail: string, state: ViewState) {
+  function failed(
+    message: string,
+    detail: string,
+    state: ViewState,
+    { again = true }: { again?: boolean } = {},
+  ) {
+    loading = null;
     if (current && showing) {
+      // The exploration that was open closed when the load began.
+      showing = { ...showing, explore: null };
       delete stage.dataset.busy;
       setCaption(message);
       announce(`${message} Still showing ${describeView(showing)}.`);
@@ -284,7 +319,20 @@ export function start(): void {
     }
     quiet(message, detail);
     accounts.offerRetry(state.user);
+    retryLoad.hidden = !again;
   }
+
+  const retryLoad = $<HTMLButtonElement>("veil-again");
+  retryLoad.addEventListener("click", () => render(wanted));
+
+  document.getElementById("refresh")?.addEventListener("click", () => {
+    const state = wanted;
+    setCaption("Reading the latest plays…");
+    void api
+      .forgetListening(state.user, SELECTION.limit)
+      // Whatever was opened in the meantime was asked for more recently.
+      .then(() => { if (wanted === state) render(state); });
+  });
 
   function describeView(state: ViewState) {
     return state.mode === "timeline"
@@ -293,8 +341,22 @@ export function start(): void {
   }
 
   function render(state: ViewState) {
+    abandonLoad();
     const token = ++generation;
-    const stale = () => token !== generation;
+    const load = new AbortController();
+    loading = load;
+    /** The map this load put on screen, once it has. */
+    let mine: MapView | null = null;
+    /**
+     * Before it is on screen, a load is stale as soon as another begins.
+     * After that it only is once its map has been replaced: a period that
+     * fails to load must not leave the map behind it frozen.
+     */
+    const stale = () => (mine ? current !== mine : token !== generation);
+    const show = (view: MapView, shown: ViewState) => {
+      mine = view;
+      adopt(view, shown);
+    };
     // A different Galaxy is a different set of known artists, so whatever
     // was being explored around the old one no longer means anything (§18).
     closeExplorer();
@@ -310,12 +372,14 @@ export function start(): void {
       veilText.textContent = "Reading the scrobbles…";
       veilSub.hidden = true;
       veil.hidden = false;
+      retryLoad.hidden = true;
+      accounts.hideRetry();
       stage.dataset.state = "loading";
     }
     announce(`Loading ${describeView(state)}.`);
 
     if (state.mode === "timeline") {
-      renderTimeline(state, token, stale);
+      renderTimeline(state, stale, show, load.signal);
       return;
     }
 
@@ -326,10 +390,11 @@ export function start(): void {
         built = boot(stage, canvas, veil, artists, meta, {
           playsLabel: (a) =>
             `${plural(a.plays, "play")} · ${periodInfo(meta.period).suffix}`,
+          imageCaption: () => describeView(state),
           // MVP-4 / §15 — any artist on the map is a door outward.
           onExplore: (name) => go({ ...wanted, explore: name }),
         });
-        adopt(built, state);
+        show(built, state);
       },
       onEdges(edges, done, total) {
         if (!stale()) built?.setEdges(edges, done, total);
@@ -350,7 +415,7 @@ export function start(): void {
         built?.finish();
         // A shared exploration link builds the Galaxy first, then opens the
         // System it names on top of it (§17).
-        if (state.explore) syncExplore(state);
+        if (state.explore && wanted.explore === state.explore) syncExplore(state);
         announce(
           `${describeView(state)} ready. ${plural(
             built ? built.count : 0,
@@ -374,8 +439,9 @@ export function start(): void {
   /** The historical machinery, fetched only when somebody asks for it. */
   function renderTimeline(
     state: ViewState,
-    token: number,
     stale: () => boolean,
+    show: (view: MapView, shown: ViewState) => void,
+    signal: AbortSignal,
   ) {
     void import("./timeline.ts")
       .then(({ startTimeline }) =>
@@ -385,12 +451,13 @@ export function start(): void {
           veil,
           state,
           stale,
+          signal,
           boot: (artists, meta, options) =>
             boot(stage, canvas, veil, artists, meta, options),
           adopt: (view, frame) => {
             if (stale()) return;
             const shown = { ...state, frame };
-            adopt(view, shown);
+            show(view, shown);
             wanted = shown;
             history.replaceState(null, "", toSearch(shown));
             accounts.remember(state.user);
@@ -402,13 +469,18 @@ export function start(): void {
            */
           onFrame: (frame) => {
             if (stale()) return;
-            const next = { ...wanted, frame };
-            wanted = next;
+            const next: ViewState = { ...state, frame };
             showing = next;
+            // While something else loads, the address is already about that.
+            if (loading) return;
+            wanted = next;
             history.replaceState(null, "", toSearch(next));
           },
+          onFrameRequest: (frame) => {
+            if (!stale()) go({ ...wanted, mode: "timeline", frame });
+          },
           onExit: () => {
-            if (token !== generation) return;
+            if (stale()) return;
             // §41 — back to the rolling period the visitor arrived with.
             go({ ...wanted, mode: "map", frame: null });
           },
@@ -432,25 +504,27 @@ export function start(): void {
             : ` in ${periodInfo(state.period).phrase}`
         }.`,
         state,
+        { again: false },
       );
     } else if (err instanceof api.LastFmError && err.code === api.USER_NOT_FOUND) {
       failed(
         "No Last.fm account by that name.",
         `Last.fm doesn't know a user called "${state.user}".`,
         state,
+        { again: false },
       );
     } else if (err instanceof api.LastFmError && err.code === api.RATE_LIMITED) {
       // The key is shared and read-only, so a busy spell is somebody else's
       // map rather than anything this visitor did.
       failed(
         "Last.fm is asking us to slow down.",
-        "Too many maps have been built in a short space of time. Waiting a minute and refreshing usually clears it.",
+        "Too many maps have been built in a short space of time. Waiting a minute and trying again usually clears it.",
         state,
       );
     } else {
       failed(
         "Couldn't reach Last.fm just now.",
-        "The map is built from live Last.fm data, and the request didn't come back. Refreshing may help.",
+        "The map is built from live Last.fm data, and the request didn't come back.",
         state,
       );
     }
@@ -462,6 +536,8 @@ export function start(): void {
      System is a matter of taking the layer away again (EXP-REQ-19).      */
 
   let explorer: Explorer | null = null;
+  /** What had the keyboard focus when exploration opened over it. */
+  let focusBefore: HTMLElement | null = null;
   let explorerToken = 0;
   /** Set while a previous close's fade-out hasn't actually finished yet. */
   let pendingLeaveFinish: (() => void) | null = null;
@@ -492,6 +568,11 @@ export function start(): void {
       leaving.destroy();
       delete stage.dataset.explore;
       current?.setDormant(false);
+      const target = focusBefore;
+      focusBefore = null;
+      if (target?.isConnected && document.activeElement === document.body) {
+        target.focus({ preventScroll: true });
+      }
     };
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finish();
@@ -527,6 +608,11 @@ export function start(): void {
     flushExplorerLeave();
 
     const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    focusBefore =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+        ? document.activeElement
+        : null;
     stage.dataset.explore = "true";
     map.setDormant(true);
     // The anchor flies in from wherever this artist's own bubble was
@@ -553,13 +639,28 @@ export function start(): void {
           origin: originOf(map),
           anchor: state.explore!,
           entryFrom,
+          takeFocus: focusBefore !== null,
           artists: map.galaxyArtists,
           clusters: map.galaxyClusters,
           onTravel: (name) => {
             map.markExplored(name);
             go({ ...wanted, explore: name });
           },
-          onBack: () => history.back(),
+          onBack: (previous) => {
+            // The trail and the browser's history part ways once somebody
+            // returns to an artist by clicking it, so the browser's Back is
+            // only used while it leads to the same place.
+            const from = (history.state as { from?: string | null } | null)?.from;
+            if (from && norm(from) === norm(previous)) history.back();
+            else go({ ...wanted, explore: previous });
+          },
+          onFailed: (stillAt) => {
+            // The address follows what is on screen, so asking for the same
+            // artist again counts as a new request.
+            wanted = { ...wanted, explore: stillAt };
+            showing = wanted;
+            history.replaceState(history.state, "", toSearch(wanted));
+          },
           onExit: () => go({ ...wanted, explore: null }),
         });
         if (!reduceMotion) {
@@ -739,6 +840,9 @@ function wireAccountSwitcher(
   });
 
   return {
+    hideRetry() {
+      retry.hidden = true;
+    },
     /** Offer the switcher from a failed build, prefilled with what failed. */
     offerRetry(prefill = "") {
       retry.hidden = false;
@@ -801,6 +905,8 @@ export interface MapView {
   setCaptionScope(text: string): void;
   /** The live line beside it. */
   setStatus(text: string): void;
+  /** Put this map's own live line back after a message about something else. */
+  restoreStatus(): void;
   /** Whichever artist the panel is open on, if any. */
   readonly selection: Artist | null;
 
@@ -830,6 +936,8 @@ export interface MapView {
 export interface BootOptions {
   /** How a play count is worded — the active period or year decides it. */
   playsLabel?: (a: Artist) => string;
+  /** The line written under a saved image: whose map, and of when. */
+  imageCaption?: () => string;
   /** Extra detail-panel content for the artist, inserted after the title. */
   detailExtra?: (a: Artist) => Node | null;
   /**
@@ -876,7 +984,7 @@ function boot(
     options.playsLabel || ((a: Artist) => plural(a.plays, "play"));
   const rankLine =
     options.rankLine === undefined ? defaultRankLine : options.rankLine;
-  const ctx = canvas.getContext("2d", { alpha: false })!;
+  let ctx = canvas.getContext("2d", { alpha: false })!;
   const byId = new Map(artists.map((a) => [a.id, a]));
 
   // Whatever the last map left on the page belongs to the last map: an open
@@ -944,6 +1052,8 @@ function boot(
   const biggestRadius = Math.max(...artists.map((a) => a.r));
   let fitScale = 1;
   let framed = false;
+  /** Still on the overview: the map may re-frame itself. */
+  let following = true;
   const home = { cx: 0, cy: 0, scale: 1 };
 
   const toScreenX = (x: number) => (x - view.cx) * view.scale + width / 2;
@@ -955,15 +1065,22 @@ function boot(
     const { minX, maxX, minY, maxY } = bounds;
     const w = Math.max(maxX - minX, 1);
     const h = Math.max(maxY - minY, 1);
-    fitScale = Math.min(width / w, height / h) * 0.94;
-    home.cx = (minX + maxX) / 2;
-    home.cy = (minY + maxY) / 2;
+    // The search box and the period row float over the top of the stage, so
+    // the overview is fitted underneath them rather than behind them.
+    const free = Math.max(height - topInset, height * 0.5);
+    fitScale = Math.min(width / w, free / h) * 0.94;
     // On a phone, fitting the whole map leaves every bubble a few pixels
     // across and unlabelled. Below that floor the default view zooms in
     // instead and lets the visitor pan for the edges.
     const readable = 15 / biggestRadius;
     home.scale = Math.max(fitScale, readable);
+    home.cx = (minX + maxX) / 2;
+    home.cy = (minY + maxY) / 2 - topInset / 2 / home.scale;
   }
+
+  /** How far down the controls reach, kept while exploration hides them. */
+  let topInset = 0;
+  const controls = stage.querySelector<HTMLElement>(".controls");
 
   function resize() {
     const rect = stage.getBoundingClientRect();
@@ -975,9 +1092,11 @@ function boot(
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (controls?.offsetHeight) topInset = controls.offsetTop + controls.offsetHeight;
     computeHome();
-    if (!framed) {
-      // First measurement: start on the overview the reset button returns to.
+    if (!framed || following) {
+      // Start on the overview the reset button returns to, and stay on it
+      // when the stage changes size, until the visitor picks a view.
       framed = true;
       view.cx = home.cx;
       view.cy = home.cy;
@@ -1017,7 +1136,7 @@ function boot(
   let matches: Set<number> | null = null;
 
   /** Best artwork held for an artist so far, and which size it is. */
-  const images = new Map<number, { img: HTMLImageElement; detail: boolean }>();
+  let images = new Map<number, { img: HTMLImageElement; detail: boolean }>();
   const imageFailed = new Set<string>();
 
   let dirty = true;
@@ -1279,18 +1398,50 @@ function boot(
 
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    for (const { name, sx, sy, r, alpha, emphasised } of labels) {
+    const boxes = labels.map((label): LabelBox & { label: Label; text: string; font: string } => {
+      const size = clamp(label.r * 0.34, 11, 15);
+      const font = `${label.emphasised ? 500 : 400} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+      const text = label.emphasised ? label.name : shorten(label.name);
+      return {
+        label,
+        text,
+        font,
+        x: label.sx,
+        y: label.sy + label.r + 5,
+        width: textWidth(text, font),
+        height: size * 1.2,
+        // Bigger bubbles are named first; anything dimmed comes after.
+        priority: label.r * label.alpha,
+        always: label.emphasised,
+      };
+    });
+    for (const { label, text, font, x, y } of fitLabels(boxes)) {
       // A fading artist's name fades with it rather than hanging over an
       // empty patch of map.
-      ctx.globalAlpha = alpha;
-      ctx.font = `${emphasised ? 500 : 400} ${clamp(r * 0.34, 11, 15).toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+      ctx.globalAlpha = label.alpha;
+      ctx.font = font;
       ctx.lineWidth = 3;
       ctx.strokeStyle = "rgba(20, 20, 19, 0.85)";
-      ctx.strokeText(name, sx, sy + r + 5);
-      ctx.fillStyle = emphasised ? "#ece9e1" : "rgba(236, 233, 225, 0.72)";
-      ctx.fillText(name, sx, sy + r + 5);
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = label.emphasised ? "#ece9e1" : "rgba(236, 233, 225, 0.72)";
+      ctx.fillText(text, x, y);
     }
     ctx.globalAlpha = 1;
+  }
+
+  /** Measuring text is slow enough to notice at three hundred names a frame. */
+  const widths = new Map<string, number>();
+  function textWidth(text: string, font: string): number {
+    const key = `${font}|${text}`;
+    let w = widths.get(key);
+    if (w === undefined) {
+      // Zooming passes through many sizes; don't keep them all for good.
+      if (widths.size > 4000) widths.clear();
+      ctx.font = font;
+      w = ctx.measureText(text).width;
+      widths.set(key, w);
+    }
+    return w;
   }
 
   /**
@@ -1421,6 +1572,7 @@ function boot(
 
   function flyTo(cx: number, cy: number, scale: number) {
     stopAnimation();
+    following = false;
     const from = { ...view };
     const to = { cx, cy, scale: clamp(scale, fitScale * 0.45, fitScale * 14) };
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -1446,18 +1598,25 @@ function boot(
     animation = requestAnimationFrame(step);
   }
 
-  function flyToArtist(a: Artist) {
+  function flyToArtist(a: Artist, panelOpen = false) {
     // Close enough to read the neighbourhood, never so close it loses context.
     const target = clamp(
       Math.min(width, height) / (Math.max(a.r, 8) * 9),
       fitScale * 1.1,
       fitScale * 5,
     );
-    flyTo(a.x, a.y, Math.max(view.scale, target));
+    const scale = Math.max(view.scale, target);
+    // On a phone the panel covers the lower half of the stage, so the
+    // artist it is about goes in the middle of what is left above it.
+    const lift =
+      panelOpen && isNarrow() ? height / 2 - (topInset + height * 0.42) / 2 : 0;
+    flyTo(a.x, a.y + lift / scale, scale);
   }
 
   function zoomAbout(sx: number, sy: number, factor: number) {
     stopAnimation();
+    following = false;
+    onRegion = false;
     const wx = toWorldX(sx);
     const wy = toWorldY(sy);
     view.scale = clamp(view.scale * factor, fitScale * 0.45, fitScale * 14);
@@ -1469,6 +1628,7 @@ function boot(
 
   function resetView() {
     flyTo(home.cx, home.cy, home.scale);
+    following = true;
   }
 
   /* ── pointer: pan, pinch, tap, hover ────────────────────────────── */
@@ -1478,6 +1638,7 @@ function boot(
   let movedBy = 0;
   let last = { x: 0, y: 0 };
   let pinchDistance = 0;
+  let pinchMiddle = { x: 0, y: 0 };
 
   const localPoint = (e: PointerEvent) => {
     const rect = canvas.getBoundingClientRect();
@@ -1496,6 +1657,7 @@ function boot(
     } else if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       pinchDistance = Math.hypot(a.x - b.x, a.y - b.y);
+      pinchMiddle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       panning = false;
     }
   }, { signal });
@@ -1508,8 +1670,13 @@ function boot(
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
       const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      // Two fingers moving together drag the map as well as zooming it.
+      view.cx -= (middle.x - pinchMiddle.x) / view.scale;
+      view.cy -= (middle.y - pinchMiddle.y) / view.scale;
+      pinchMiddle = middle;
       if (pinchDistance > 0 && d > 0) {
-        zoomAbout((a.x + b.x) / 2, (a.y + b.y) / 2, d / pinchDistance);
+        zoomAbout(middle.x, middle.y, d / pinchDistance);
       }
       pinchDistance = d;
       return;
@@ -1540,19 +1707,27 @@ function boot(
     pointers.delete(e.pointerId);
     if (pointers.size < 2) pinchDistance = 0;
     if (pointers.size === 0) panning = false;
+    if (pointers.size === 1 && !wasPanning) {
+      // One finger of a pinch was lifted: the other carries on dragging, and
+      // lifting it later must not count as a tap.
+      panning = true;
+      movedBy = Infinity;
+      last = [...pointers.values()][0];
+      return;
+    }
 
     // A tap, not a drag.
     if (wasPanning && movedBy < 6 && e.type === "pointerup") {
       const node = hitFrontier(p.x, p.y);
       if (node) {
         // §21 — touch reaches everything a pointer does.
-        if (e.pointerType !== "mouse") setFrontierHover(node, e.clientX, e.clientY);
         selectFrontier(node);
         return;
       }
       const target = hit(p.x, p.y);
       if (target) {
-        if (e.pointerType !== "mouse") setHover(target, e.clientX, e.clientY);
+        // No tooltip for a tap: the panel it opens says the same and more,
+        // and with no pointer to leave, the tooltip would never go away.
         select(target);
       } else {
         deselect();
@@ -1581,6 +1756,101 @@ function boot(
     },
     { passive: false, signal },
   );
+
+  /* ── keeping a copy ──────────────────────────────────────────────── */
+
+  /**
+   * Save the current view as a PNG.
+   *
+   * The canvas on screen can't be read back: covers come from another site,
+   * and drawing them without its permission locks the canvas. So the visible
+   * ones are asked for again with that permission, and the view is drawn a
+   * second time on a canvas of its own. A cover that isn't allowed is left
+   * out, and its bubble is drawn in its group's colour.
+   */
+  async function saveImage() {
+    const button = $<HTMLButtonElement>("save");
+    if (button.disabled) return;
+    button.disabled = true;
+    const before = status;
+    setStatus("Preparing the image…");
+    try {
+      const readable = async (src: string) => {
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.referrerPolicy = "no-referrer";
+        img.src = src;
+        const late = new Promise<never>((_, no) => window.setTimeout(no, 6000));
+        await Promise.race([img.decode(), late]);
+        return img;
+      };
+      const covers = new Map<number, { img: HTMLImageElement; detail: boolean }>();
+      const beyond = new Map<string, HTMLImageElement>();
+      await Promise.all([
+        ...[...images]
+          .filter(([id]) => {
+            const a = byId.get(id)!;
+            const r = a.r * view.scale;
+            const x = toScreenX(a.x);
+            const y = toScreenY(a.y);
+            return r >= ART_AT && x + r > 0 && x - r < width && y + r > 0 && y - r < height;
+          })
+          .map(async ([id, held]) => {
+            const img = await readable(held.img.src).catch(() => null);
+            if (img) covers.set(id, { img, detail: held.detail });
+          }),
+        ...frontier.map(async (node) => {
+          const key = norm(node.candidate.name);
+          const held = frontierImages.get(key);
+          const img = held && (await readable(held.src).catch(() => null));
+          if (img) beyond.set(key, img);
+        }),
+      ]);
+      if (dead) return;
+
+      const footer = 34;
+      const scale = 2;
+      const copy = document.createElement("canvas");
+      copy.width = Math.round(width * scale);
+      copy.height = Math.round((height + footer) * scale);
+      const pen = copy.getContext("2d", { alpha: false })!;
+      pen.setTransform(scale, 0, 0, scale, 0, 0);
+      const live = { ctx, images, frontierImages };
+      ctx = pen;
+      images = covers;
+      frontierImages = beyond;
+      try {
+        render();
+      } finally {
+        ({ ctx, images, frontierImages } = live);
+      }
+      pen.fillStyle = "#1a1a18";
+      pen.fillRect(0, height, width, footer);
+      pen.font = `400 13px "IBM Plex Sans", system-ui, sans-serif`;
+      pen.textBaseline = "middle";
+      pen.textAlign = "left";
+      pen.fillStyle = "#a8a59b";
+      pen.fillText(options.imageCaption?.() ?? meta.user, 14, height + footer / 2);
+      pen.textAlign = "right";
+      pen.fillStyle = "#e3b23c";
+      pen.fillText("Groove Galaxy", width - 14, height + footer / 2);
+
+      const blob = await new Promise<Blob | null>((done) => copy.toBlob(done, "image/png"));
+      if (!blob) throw new Error("no image");
+      const link = document.createElement("a");
+      link.href = URL.createObjectURL(blob);
+      link.download = `groove-galaxy-${meta.user}.png`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+      setStatus(before);
+      announce("Image saved.");
+    } catch {
+      setStatus("Couldn't save the image.");
+      announce("Couldn't save the image.");
+    } finally {
+      button.disabled = false;
+    }
+  }
 
   /* ── hover tooltip (REQ-20) ─────────────────────────────────────── */
 
@@ -1656,7 +1926,7 @@ function boot(
     selected = a;
     // TE-REQ-16 — reading an artist stops the timeline advancing under you.
     options.onSelect?.(a);
-    if (fly) flyToArtist(a);
+    if (fly) flyToArtist(a, true);
     renderDetail(a);
     syncA11y();
     draw();
@@ -1701,6 +1971,19 @@ function boot(
   }
 
   function renderDetail(a: Artist) {
+    const same = detailFor === a && !detail.hidden;
+    detailFor = a;
+    if (same) rewriteInPlace(detail, () => writeDetail(a));
+    else {
+      writeDetail(a);
+      detail.scrollTop = 0;
+    }
+  }
+
+  /** Whose panel is written down there, so a rewrite can keep its place. */
+  let detailFor: Artist | null = null;
+
+  function writeDetail(a: Artist) {
     detail.replaceChildren();
     detail.hidden = false;
     // On a phone the region panel and the artist panel want the same
@@ -1727,7 +2010,6 @@ function boot(
     } else {
       art.textContent = "♪";
     }
-    art.style.setProperty("--tint", colorOf(a));
 
     const body = el("div", "detail__body");
 
@@ -1846,7 +2128,6 @@ function boot(
     }
 
     detail.append(close, art, body);
-    detail.scrollTop = 0;
   }
 
   function defaultRankLine(a: Artist) {
@@ -1938,108 +2219,55 @@ function boot(
   /* ── search (REQ-19) ────────────────────────────────────────────── */
 
   const search = $<HTMLInputElement>("search");
-  const results = $<HTMLUListElement>("results");
-  let cursor = -1;
-  let shown: Artist[] = [];
 
-  function closeResults() {
-    results.hidden = true;
-    results.replaceChildren();
-    search.setAttribute("aria-expanded", "false");
-    cursor = -1;
-    shown = [];
-  }
-
-  function runSearch() {
-    const q = fold(search.value.trim());
-    if (!q) {
-      matches = null;
-      closeResults();
+  /**
+   * Names on the map first. Past those, any artist Last.fm knows is a place
+   * exploration can start from, on a map that offers exploration at all.
+   */
+  const finder = wireFinder({
+    input: search,
+    list: $<HTMLUListElement>("results"),
+    signal,
+    local: (query) =>
+      artists
+        .filter((a) => a.r > 0 && fold(a.name).includes(query))
+        .sort((a, b) => {
+          const ax = fold(a.name).startsWith(query) ? 0 : 1;
+          const bx = fold(b.name).startsWith(query) ? 0 : 1;
+          return ax - bx || b.plays - a.plays;
+        })
+        .map((a) => ({
+          name: a.name,
+          note: playsLabel(a),
+          color: colorOf(a),
+          run: () => {
+            selected = null;
+            select(a, { fly: true });
+          },
+        })),
+    remote: options.onExplore
+      ? async (text) =>
+          // Most answers tend to be on the map already, so ask for spares.
+          (await api.searchArtists(text, 15))
+            .filter((name) => !galaxy.has(norm(name)))
+            .slice(0, 6)
+            .map((name) => ({
+              name,
+              note: "beyond your map",
+              run: () => options.onExplore!(name),
+            }))
+      : undefined,
+    onQuery: (query) => {
+      matches =
+        query === null
+          ? null
+          : new Set(
+              artists.filter((a) => fold(a.name).includes(query)).map((a) => a.id),
+            );
       draw();
-      return;
-    }
-    const found = artists
-      .filter((a) => fold(a.name).includes(q))
-      .sort((a, b) => {
-        const ax = fold(a.name).startsWith(q) ? 0 : 1;
-        const bx = fold(b.name).startsWith(q) ? 0 : 1;
-        return ax - bx || b.plays - a.plays;
-      });
-
-    matches = new Set(found.map((a) => a.id));
-    shown = found.slice(0, 8);
-    cursor = -1;
-
-    results.replaceChildren();
-    if (!found.length) {
-      const li = el("li", "finder__empty", "No artist here by that name.");
-      li.setAttribute("role", "presentation");
-      results.append(li);
-    } else {
-      shown.forEach((a, i) => {
-        const li = el("li", "finder__result");
-        li.id = `result-${i}`;
-        li.setAttribute("role", "option");
-        li.setAttribute("aria-selected", "false");
-        const dot = el("span", "finder__dot");
-        dot.style.background = colorOf(a);
-        dot.setAttribute("aria-hidden", "true");
-        li.append(dot, el("span", "finder__name", a.name));
-        li.append(el("span", "finder__plays", playsLabel(a)));
-        li.addEventListener("mousedown", (ev) => {
-          ev.preventDefault();
-          pick(a);
-        });
-        results.append(li);
-      });
-    }
-    results.hidden = false;
-    search.setAttribute("aria-expanded", "true");
-    draw();
-  }
-
-  function highlightResult(next: number) {
-    if (!shown.length) return;
-    cursor = (next + shown.length) % shown.length;
-    [...results.children].forEach((child, i) => {
-      const on = i === cursor;
-      child.setAttribute("aria-selected", on ? "true" : "false");
-      child.classList.toggle("is-active", on);
-    });
-    search.setAttribute("aria-activedescendant", `result-${cursor}`);
-  }
-
-  function pick(a: Artist) {
-    matches = null;
-    search.value = "";
-    closeResults();
-    selected = null;
-    select(a, { fly: true });
-  }
-
-  search.addEventListener("input", runSearch, { signal });
-  search.addEventListener("focus", () => {
-    if (search.value.trim()) runSearch();
-  }, { signal });
-  search.addEventListener("blur", () => window.setTimeout(closeResults, 120), { signal });
-  search.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") {
-      e.preventDefault();
-      highlightResult(cursor + 1);
-    } else if (e.key === "ArrowUp") {
-      e.preventDefault();
-      highlightResult(cursor - 1);
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      const target = shown[cursor >= 0 ? cursor : 0];
-      if (target) pick(target);
-    } else if (e.key === "Escape") {
-      search.value = "";
-      matches = null;
-      closeResults();
-      draw();
-    }
-  }, { signal });
+    },
+    empty: "No artist by that name.",
+  });
 
   /* ── zoom / reset controls (REQ-17, REQ-18) ─────────────────────── */
 
@@ -2054,21 +2282,21 @@ function boot(
     { signal },
   );
   $<HTMLButtonElement>("reset").addEventListener("click", () => {
-    matches = null;
-    search.value = "";
-    closeResults();
+    finder.clear();
     resetView();
   }, { signal });
+  $<HTMLButtonElement>("save").addEventListener("click", () => void saveImage(), { signal });
 
   window.addEventListener("keydown", (e) => {
-    const inField =
-      e.target instanceof HTMLElement &&
-      (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA");
+    // Exploration Mode has the stage, and the keyboard with it.
+    if (dormant || keyIsTaken(e)) return;
     if (e.key === "Escape") {
+      // One layer at a time: the artist, then the region behind it.
       if (selected || selectedFrontier) deselect();
+      else if (focusCluster) leaveCluster();
       return;
     }
-    if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.key === "+" || e.key === "=") zoomAbout(width / 2, height / 2, 1.45);
     else if (e.key === "-" || e.key === "_")
       zoomAbout(width / 2, height / 2, 1 / 1.45);
@@ -2154,9 +2382,13 @@ function boot(
   const totalPlays = artists.reduce((sum, a) => sum + a.plays, 0);
   /** Outside artists visited during this exploration session (§3). */
   const explored = new Set<string>();
-  const frontierImages = new Map<string, HTMLImageElement>();
+  let frontierImages = new Map<string, HTMLImageElement>();
   /** Bumped whenever the focused region changes; stale work checks it. */
   let frontierToken = 0;
+  /** Whether the similarity lists for this region are still being read. */
+  let frontierLoading = false;
+  /** The view is still the one that framed this region. */
+  let onRegion = false;
 
   const membersOf = (c: Cluster) => artists.filter((a) => a.cluster === c.id);
 
@@ -2217,26 +2449,44 @@ function boot(
     const members = membersOf(c);
     if (!members.length) return;
     const region = regionOf(members);
-    // The visitor has said where they want to be; the map stops re-framing
-    // itself on the whole Galaxy behind their back.
-    following = false;
-    const margin = region.radius * 1.9;
-    flyTo(
-      region.centre.x,
-      region.centre.y,
-      clamp(
-        Math.min(width, height) / (margin * 2),
-        fitScale * 0.5,
-        fitScale * 12,
-      ),
-    );
+    frontierLoading = true;
+    clusterPanel.scrollTop = 0;
     renderClusterPanel(c, members);
+    frameRegion(region);
     draw();
     announce(
       `Focused on the ${c.label} group: ${plural(members.length, "artist")}. ` +
         "Looking for artists just beyond it.",
     );
     void loadFrontier(c, members, region);
+  }
+
+  /** Fit a region into the part of the stage its panel leaves free. */
+  function frameRegion(region: { centre: Point; radius: number }) {
+    const free = { left: 0, top: topInset, right: width, bottom: height };
+    if (isNarrow()) free.bottom = height * 0.5;
+    else free.left = clusterPanel.offsetLeft + clusterPanel.offsetWidth;
+    const w = Math.max(free.right - free.left, 80);
+    const h = Math.max(free.bottom - free.top, 80);
+    const scale = clamp(
+      Math.min(w, h) / (region.radius * 1.45 * 2),
+      fitScale * 0.5,
+      fitScale * 12,
+    );
+    flyTo(
+      region.centre.x - (free.left + w / 2 - width / 2) / scale,
+      region.centre.y - (free.top + h / 2 - height / 2) / scale,
+      scale,
+    );
+    onRegion = true;
+  }
+
+  /** Back to the whole map, with the focus somewhere that still exists. */
+  function leaveCluster() {
+    const id = focusCluster?.id;
+    enterCluster(null);
+    const entry = id === undefined ? undefined : legendButtons.get(id);
+    (entry?.offsetParent ? entry : legendToggle).focus();
   }
 
   /**
@@ -2283,6 +2533,7 @@ function boot(
       r,
       image: "",
     }));
+    frontierLoading = false;
     renderClusterPanel(c, members);
     draw();
     announce(
@@ -2324,18 +2575,33 @@ function boot(
 
   /** EXP-REQ-2 — what this region is, and what is beyond it. */
   function renderClusterPanel(c: Cluster, members: Artist[]) {
-    clusterPanel.replaceChildren();
     clusterPanel.hidden = false;
+    rewriteInPlace(clusterPanel, () => writeClusterPanel(c, members));
+  }
+
+  /** The way to the next region, since the panel stands over the legend. */
+  function regionStep(c: Cluster, delta: number) {
+    const next = clusters[(c.id + delta + clusters.length) % clusters.length];
+    const word = delta < 0 ? "Previous" : "Next";
+    const btn = el("button", "cluster__step", delta < 0 ? "←" : "→");
+    btn.type = "button";
+    btn.title = `${word} group: ${next.label}`;
+    btn.setAttribute("aria-label", `${word} group`);
+    btn.addEventListener("click", () => enterCluster(next));
+    return btn;
+  }
+
+  function writeClusterPanel(c: Cluster, members: Artist[]) {
+    clusterPanel.replaceChildren();
 
     const close = el("button", "detail__close", "✕");
     close.type = "button";
     close.setAttribute("aria-label", "Leave this region and show the whole Galaxy");
-    close.addEventListener("click", () => {
-      enterCluster(null);
-      legendButtons.get(c.id)?.focus();
-    });
+    close.addEventListener("click", leaveCluster);
 
-    const head = el("p", "cluster__kicker", "Explore this region");
+    const head = el("div", "cluster__top");
+    head.append(el("p", "cluster__kicker", "Explore this region"));
+    if (clusters.length > 1) head.append(regionStep(c, -1), regionStep(c, 1));
     const title = el("h2", "cluster__title", c.label);
     const swatch = el("span", "cluster__swatch");
     swatch.style.background = c.color;
@@ -2380,7 +2646,7 @@ function boot(
         el(
           "p",
           "cluster__why",
-          frontierToken > 0 && focusCluster === c
+          frontierLoading
             ? "Looking for artists just outside your Galaxy…"
             : "Nothing found just outside your Galaxy from here.",
         ),
@@ -2452,6 +2718,7 @@ function boot(
    */
   function renderFrontierDetail(node: FrontierNode) {
     const { candidate } = node;
+    detailFor = null;
     detail.replaceChildren();
     detail.hidden = false;
     stage.dataset.detail = "true";
@@ -2558,11 +2825,11 @@ function boot(
   captionScope.textContent = meta.description;
   $<HTMLElement>("about-scope").textContent = meta.description;
   $<HTMLElement>("about-fresh").textContent =
-    "It is built from Last.fm the moment you open the page, so it is as " +
-    "current as your scrobbles are. Nothing is precomputed and there is no " +
-    "server in between — your browser does the fetching and the layout. " +
-    "What it has already looked up is kept in this browser, so coming back " +
-    "is close to instant.";
+    "It is built from Last.fm when you open the page. Nothing is " +
+    "precomputed and there is no server in between — your browser does the " +
+    "fetching and the layout. What it has already looked up is kept in this " +
+    "browser, so coming back is close to instant. Play counts are kept for " +
+    "up to six hours; Refresh, under the map, reads them again right away.";
 
   const profile = $<HTMLAnchorElement>("about-profile");
   profile.href = meta.profileUrl;
@@ -2573,9 +2840,13 @@ function boot(
 
   /** The live status line: what the map is still waiting for. */
   function setStatus(text: string) {
-    captionState.textContent = text;
+    status = text;
+    // Another view may be loading over this one, with the line to itself.
+    if (!stage.dataset.busy) captionState.textContent = text;
   }
-  setStatus(`Reading ${meta.user}'s listening history…`);
+  let status = "";
+  status = `Reading ${meta.user}'s listening history…`;
+  captionState.textContent = status;
 
   const aboutToggle = $<HTMLButtonElement>("about-toggle");
   const about = $<HTMLElement>("about");
@@ -2591,7 +2862,6 @@ function boot(
      visitor watches it organise rather than watching it wander off the
      edge. The moment they touch it, it is theirs and it stops.          */
 
-  let following = true;
   let settling = false;
   /** Set once the timeline takes over positions; the simulation stops. */
   let frozen = false;
@@ -2599,6 +2869,7 @@ function boot(
 
   function stopFollowing() {
     following = false;
+    onRegion = false;
   }
   canvas.addEventListener("pointerdown", stopFollowing, { signal });
   canvas.addEventListener("wheel", stopFollowing, { passive: true, signal });
@@ -2625,6 +2896,14 @@ function boot(
     if (layout.settled) {
       settling = false;
       reprioritise();
+      if (focusCluster) {
+        // A region opened while the map was still moving was framed, and its
+        // frontier placed, around where its artists were at the time.
+        const members = membersOf(focusCluster);
+        const region = regionOf(members);
+        if (onRegion && !selected && !selectedFrontier) frameRegion(region);
+        void loadFrontier(focusCluster, members, region);
+      }
       // §20 — the reference layout is now the timeline's fixed geography.
       const waiting = settledCallbacks.splice(0);
       for (const fn of waiting) fn();
@@ -2789,6 +3068,10 @@ function boot(
 
     setStatus,
 
+    restoreStatus() {
+      captionState.textContent = status;
+    },
+
     /**
      * Everything this map holds on to, released — so switching period or
      * entering the timeline replaces the map rather than layering a second
@@ -2808,6 +3091,7 @@ function boot(
       images.clear();
       a11yButtons.clear();
       matches = null;
+      widths.clear();
       frontier = [];
       frontierImages.clear();
       legendButtons.clear();
@@ -2822,7 +3106,7 @@ function boot(
       legendList.replaceChildren();
       tip.hidden = true;
       search.value = "";
-      closeResults();
+      finder.close();
     },
   };
   let seeded = false;

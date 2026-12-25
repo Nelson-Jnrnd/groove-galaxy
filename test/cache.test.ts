@@ -8,7 +8,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { evictionOrder, type Entry, type Kind } from "../src/lib/cache.ts";
+import { evictionOrder, isFresh, TTL, type Entry, type Kind } from "../src/lib/cache.ts";
 
 let clock = 1_000;
 const entry = (kind: Kind, key: string, bytes = 1024): Entry<unknown> => ({
@@ -82,4 +82,25 @@ test("entries written before sizes were recorded are still accounted for", () =>
   assert.deepEqual(evictionOrder([legacy], { maxEntries: 10, maxBytes: 100 }), [
     "chart:legacy",
   ]);
+});
+
+/* ─── how long an answer is trusted ──────────────────────────────────── */
+
+const DAY = 24 * 3600e3;
+
+test("an answer is trusted for as long as its kind allows", () => {
+  const tags = { kind: "tags" as const, value: ["house"], storedAt: 0 };
+  assert.equal(isFresh(tags, TTL.tags), true);
+  assert.equal(isFresh(tags, TTL.tags + 1), false);
+});
+
+test("an empty answer is only trusted for a day", () => {
+  for (const [kind, value] of [["tags", []], ["art", ""], ["listeners", 0], ["first", 0]] as const) {
+    assert.equal(isFresh({ kind, value, storedAt: 0 }, DAY), true, kind);
+    assert.equal(isFresh({ kind, value, storedAt: 0 }, DAY + 1), false, kind);
+  }
+});
+
+test("a week without any listening is a settled fact, not an empty answer", () => {
+  assert.equal(isFresh({ kind: "chart", value: [], storedAt: 0 }, 300 * DAY), true);
 });

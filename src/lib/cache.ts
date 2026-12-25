@@ -64,6 +64,31 @@ export const TTL = {
 
 export type Kind = keyof typeof TTL;
 
+/**
+ * "Nothing found" is worth remembering, but not for a month: an artist with
+ * no tags or cover today may have some next week, and an empty answer is
+ * also what a bad moment at Last.fm looks like. A day is enough to spare a
+ * reload from asking again.
+ */
+const EMPTY_TTL = 24 * 3600e3;
+const SHORT_WHEN_EMPTY = new Set<Kind>(["tags", "art", "listeners", "first"]);
+
+const isEmpty = (value: unknown) =>
+  value === "" || value === 0 || (Array.isArray(value) && value.length === 0);
+
+/** Whether an entry can still be trusted. Pure, so the policy is testable. */
+export function isFresh(
+  entry: Pick<Entry<unknown>, "kind" | "value" | "storedAt">,
+  now = Date.now(),
+): boolean {
+  const full = TTL[entry.kind] ?? 0;
+  const ttl =
+    SHORT_WHEN_EMPTY.has(entry.kind) && isEmpty(entry.value)
+      ? Math.min(full, EMPTY_TTL)
+      : full;
+  return now - entry.storedAt <= ttl;
+}
+
 export interface Entry<T> {
   key: string;
   kind: Kind;
@@ -170,7 +195,7 @@ export const stats = { hits: 0, misses: 0, writes: 0 };
 export async function get<T>(kind: Kind, id: string): Promise<T | null> {
   const key = keyOf(kind, id);
   const entry = await idb<Entry<T>>("readonly", (s) => s.get(key));
-  if (!entry || Date.now() - entry.storedAt > TTL[kind]) {
+  if (!entry || !isFresh(entry)) {
     stats.misses++;
     return null;
   }
@@ -193,6 +218,11 @@ export async function set<T>(kind: Kind, id: string, value: T): Promise<void> {
       bytes: sizeOf(value),
     }),
   );
+}
+
+/** Forget one entry, so the next read goes back to Last.fm for it. */
+export async function remove(kind: Kind, id: string): Promise<void> {
+  await idb("readwrite", (s) => s.delete(keyOf(kind, id)));
 }
 
 /**
@@ -253,7 +283,7 @@ export async function sweep(): Promise<void> {
       const now = Date.now();
       const live: Entry<unknown>[] = [];
       for (const e of entries) {
-        if (now - e.storedAt > (TTL[e.kind] ?? 0)) store.delete(e.key);
+        if (!isFresh(e, now)) store.delete(e.key);
         else live.push(e);
       }
       for (const key of evictionOrder(live)) store.delete(key);

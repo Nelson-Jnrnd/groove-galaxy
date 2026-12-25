@@ -591,7 +591,7 @@ function separateOnRing<T extends Point>(
   centre: Point,
   spacing: number,
 ): T[] {
-  for (let pass = 0; pass < 24; pass++) {
+  for (let pass = 0; pass < 80; pass++) {
     let moved = false;
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
