@@ -54,6 +54,12 @@ import { isNarrow, keyIsTaken, rewriteInPlace } from "./panel.ts";
 const UNCLUSTERED = "#6d6a62";
 /** Screen radius (px) a bubble must reach before its name is drawn. */
 const LABEL_AT = 15;
+/**
+ * The most played artists are named from further out, so that the overview
+ * has names to find your way by.
+ */
+const LANDMARKS = 30;
+const LANDMARK_AT = 6;
 /** …and before its artwork is worth drawing rather than a flat disc. */
 const ART_AT = 10;
 /**
@@ -180,6 +186,30 @@ export function start(): void {
     current?.restoreStatus();
   }
 
+  /** The current address was added for a load that has shown nothing yet. */
+  let provisional = false;
+
+  /** Said on the map itself: the caption line is too easy to miss. */
+  const notice = $<HTMLDivElement>("notice");
+  const noticeText = $<HTMLParagraphElement>("notice-text");
+  const noticeAction = $<HTMLButtonElement>("notice-action");
+  $<HTMLButtonElement>("notice-close").addEventListener("click", hideNotice);
+
+  function hideNotice() {
+    notice.hidden = true;
+  }
+
+  function showNotice(message: string, action: string, run: (() => void) | null) {
+    noticeText.textContent = message;
+    noticeAction.hidden = !run;
+    noticeAction.textContent = action;
+    noticeAction.onclick = () => {
+      hideNotice();
+      run?.();
+    };
+    notice.hidden = false;
+  }
+
   /** REQ-24: never leave a blank canvas behind — say what happened. */
   function quiet(message: string, detail?: string) {
     stage.dataset.state = "empty";
@@ -238,10 +268,19 @@ export function start(): void {
     }
     wanted = next;
     const url = toSearch(next);
-    if (replace || location.search === url) history.replaceState(history.state, "", url);
+    if (sameMap && provisional && showing && toSearch(next) === toSearch(showing)) {
+      // Back to what is on screen: the entry in between never showed anything.
+      provisional = false;
+      history.back();
+    } else if (replace || provisional || location.search === url) {
+      history.replaceState(history.state, "", url);
+    }
     // Which System this entry was opened from, so Exploration Mode's own
     // Back button can tell whether the browser's would lead there too.
-    else history.pushState({ from: showing?.explore ?? null }, "", url);
+    else {
+      history.pushState({ from: showing?.explore ?? null }, "", url);
+      provisional = !sameMap;
+    }
     // Travelling between Systems changes which neighbourhood is on screen,
     // not which Galaxy it hangs off — so the map underneath is left exactly
     // as it was, which is the whole of `Return to Galaxy` (EXP-REQ-19).
@@ -259,6 +298,7 @@ export function start(): void {
 
   window.addEventListener("popstate", () => {
     // TP-REQ-12 — Back and Forward are just another way of asking for a view.
+    provisional = false;
     const next = parseView(location.search, defaultUser);
     if (showing && sameView(next, showing)) {
       abandonLoad();
@@ -275,6 +315,7 @@ export function start(): void {
   });
 
   function syncControls(state: ViewState) {
+    document.title = `${state.user}'s listening map · Groove Galaxy`;
     periods.sync(state.period, state.mode === "map");
     if (timelineEnter) {
       timelineEnter.setAttribute(
@@ -287,12 +328,23 @@ export function start(): void {
   /** Hand the stage over to a freshly built view, retiring the old one. */
   function adopt(view: MapView, state: ViewState) {
     loading = null;
-    if (current && current !== view) current.destroy();
+    provisional = false;
+    const old = current;
+    // An artist being read stays open, now with this map's own numbers.
+    const reading =
+      showing?.user === state.user ? (old?.selection?.name ?? null) : null;
     current = view;
     showing = state;
     delete stage.dataset.busy;
     stage.dataset.state = "ready";
     veil.hidden = true;
+    if (old && old !== view) old.destroy();
+    if (reading) {
+      // The timeline is still being put together when it is adopted.
+      queueMicrotask(() => {
+        if (current === view) view.openArtist(reading);
+      });
+    }
   }
 
   /**
@@ -310,11 +362,22 @@ export function start(): void {
       // The exploration that was open closed when the load began.
       showing = { ...showing, explore: null };
       delete stage.dataset.busy;
-      setCaption(message);
+      current.restoreStatus();
       announce(`${message} Still showing ${describeView(showing)}.`);
+      if (again) {
+        // A refresh asks for the view that is already showing.
+        const same = sameView(state, showing);
+        showNotice(message, "Try again", () => (same ? render(state) : go(state)));
+      }
+      else if (state.user !== showing.user) {
+        showNotice(detail, "Try another name", () => accounts.open(state.user));
+      } else showNotice(detail, "", null);
       wanted = showing;
       syncControls(showing);
-      history.replaceState(null, "", toSearch(showing));
+      if (provisional) {
+        provisional = false;
+        history.back();
+      } else history.replaceState(null, "", toSearch(showing));
       return;
     }
     quiet(message, detail);
@@ -361,7 +424,10 @@ export function start(): void {
     // was being explored around the old one no longer means anything (§18).
     closeExplorer();
     syncControls(state);
-    document.title = `${state.user}'s listening map · Groove Galaxy`;
+    hideNotice();
+    // "…of N lookups came from the cache" is about this map alone.
+    cache.stats.hits = 0;
+    cache.stats.misses = 0;
 
     if (current) {
       // §9 — the working map dims and stays put rather than being replaced by
@@ -539,6 +605,8 @@ export function start(): void {
   /** What had the keyboard focus when exploration opened over it. */
   let focusBefore: HTMLElement | null = null;
   let explorerToken = 0;
+  /** The map set aside for an exploration whose code is still downloading. */
+  let opening: MapView | null = null;
   /** Set while a previous close's fade-out hasn't actually finished yet. */
   let pendingLeaveFinish: (() => void) | null = null;
   let explorerLeaveTimer = 0;
@@ -557,6 +625,16 @@ export function start(): void {
 
   function closeExplorer() {
     explorerToken++;
+    if (opening) {
+      // Called off before there was anything to show: just undo the setup.
+      const map = opening;
+      opening = null;
+      stage.classList.remove("explore-enter");
+      delete stage.dataset.explore;
+      map.setDormant(false);
+      returnFocus();
+      return;
+    }
     if (!explorer) return;
     const leaving = explorer;
     explorer = null;
@@ -565,14 +643,14 @@ export function start(): void {
     // has actually finished receding, so the two never overlap mid-motion.
     const finish = () => {
       pendingLeaveFinish = null;
+      // Asked before the layer is hidden: the browser takes its time to
+      // notice that the focused button is gone.
+      const lost = focusIsLost();
       leaving.destroy();
       delete stage.dataset.explore;
       current?.setDormant(false);
-      const target = focusBefore;
-      focusBefore = null;
-      if (target?.isConnected && document.activeElement === document.body) {
-        target.focus({ preventScroll: true });
-      }
+      if (lost) returnFocus();
+      else focusBefore = null;
     };
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       finish();
@@ -584,6 +662,35 @@ export function start(): void {
       stage.classList.remove("explore-leave");
       finish();
     }, EXPLORE_LEAVE_MS);
+  }
+
+  /** The keyboard focus is nowhere, or on something about to be hidden. */
+  function focusIsLost() {
+    const active = document.activeElement;
+    return (
+      !active ||
+      active === document.body ||
+      Boolean(active.closest("#explore, #explore-detail"))
+    );
+  }
+
+  /** Back to where the keyboard was, or to the door it can go out by again. */
+  function returnFocus() {
+    const before = focusBefore;
+    focusBefore = null;
+    const candidates = [
+      before,
+      // The panel may have been written again since, with a new button.
+      stage.querySelector<HTMLElement>("#detail .detail__explore"),
+      document.getElementById("reset"),
+    ];
+    for (const target of candidates) {
+      // Focusing a text box on a phone would bring its keyboard up.
+      if (!target?.isConnected || !target.offsetParent) continue;
+      if (target instanceof HTMLInputElement && isNarrow()) continue;
+      target.focus({ preventScroll: true });
+      return;
+    }
   }
 
   function originOf(view: MapView): ExploreOrigin {
@@ -608,11 +715,14 @@ export function start(): void {
     flushExplorerLeave();
 
     const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    focusBefore =
-      document.activeElement instanceof HTMLElement &&
-      document.activeElement !== document.body
-        ? document.activeElement
-        : null;
+    if (!opening) {
+      focusBefore =
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
+          ? document.activeElement
+          : null;
+    }
+    opening = map;
     stage.dataset.explore = "true";
     map.setDormant(true);
     // The anchor flies in from wherever this artist's own bubble was
@@ -632,6 +742,7 @@ export function start(): void {
     void import("./explorer.ts")
       .then(({ startExplorer }) => {
         if (token !== explorerToken || map !== current) return;
+        opening = null;
         explorer = startExplorer({
           stage,
           user: state.user,
@@ -672,10 +783,12 @@ export function start(): void {
       .catch(() => {
         if (token !== explorerToken) return;
         // Nothing to fall back to but the map itself, which is intact.
+        opening = null;
         stage.classList.remove("explore-enter");
         delete stage.dataset.explore;
         map.setDormant(false);
-        setCaption("Couldn't open exploration just now.");
+        returnFocus();
+        showNotice("Couldn't open exploration just now.", "", null);
         announce("Couldn't open exploration just now. Still showing the map.");
         wanted = { ...wanted, explore: null };
         history.replaceState(null, "", toSearch(wanted));
@@ -843,6 +956,7 @@ function wireAccountSwitcher(
     hideRetry() {
       retry.hidden = true;
     },
+    open: show,
     /** Offer the switcher from a failed build, prefilled with what failed. */
     offerRetry(prefill = "") {
       retry.hidden = false;
@@ -909,6 +1023,8 @@ export interface MapView {
   restoreStatus(): void;
   /** Whichever artist the panel is open on, if any. */
   readonly selection: Artist | null;
+  /** Open the panel on an artist by name, if this map has them. */
+  openArtist(name: string): void;
 
   /* ── what Exploration Mode needs from the map (EXP §5, §14) ──────── */
 
@@ -1071,8 +1187,9 @@ function boot(
     fitScale = Math.min(width / w, free / h) * 0.94;
     // On a phone, fitting the whole map leaves every bubble a few pixels
     // across and unlabelled. Below that floor the default view zooms in
-    // instead and lets the visitor pan for the edges.
-    const readable = 15 / biggestRadius;
+    // instead and lets the visitor pan for the edges. A larger screen always
+    // gets the whole map.
+    const readable = isNarrow() ? 15 / biggestRadius : 0;
     home.scale = Math.max(fitScale, readable);
     home.cx = (minX + maxX) / 2;
     home.cy = (minY + maxY) / 2 - topInset / 2 / home.scale;
@@ -1142,6 +1259,7 @@ function boot(
   let dirty = true;
   let rafId = 0;
   const draw = () => {
+    if (dead) return;
     dirty = true;
     if (!rafId) rafId = requestAnimationFrame(frame);
   };
@@ -1320,6 +1438,9 @@ function boot(
     }
 
     const labels: Label[] = [];
+    // Read every time: in the timeline, sizes change with the year.
+    const sizes = artists.map((a) => a.r).sort((a, b) => b - a);
+    const landmark = sizes[Math.min(LANDMARKS, sizes.length) - 1];
 
     for (const a of artists) {
       // A temporal frame the artist wasn't played in leaves them at zero
@@ -1382,7 +1503,12 @@ function boot(
         ctx.stroke();
       }
 
-      if (r >= LABEL_AT || emphasised || (matches && matches.has(a.id))) {
+      if (
+        r >= LABEL_AT ||
+        (a.r >= landmark && r >= LANDMARK_AT) ||
+        emphasised ||
+        (matches && matches.has(a.id))
+      ) {
         labels.push({
           name: a.name,
           sx,
@@ -1773,7 +1899,8 @@ function boot(
     if (button.disabled) return;
     button.disabled = true;
     const before = status;
-    setStatus("Preparing the image…");
+    const preparing = "Preparing the image…";
+    setStatus(preparing);
     try {
       const readable = async (src: string) => {
         const img = new Image();
@@ -1842,7 +1969,8 @@ function boot(
       link.download = `groove-galaxy-${meta.user}.png`;
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
-      setStatus(before);
+      // The map may have had something newer to say in the meantime.
+      if (status === preparing) setStatus(before);
       announce("Image saved.");
     } catch {
       setStatus("Couldn't save the image.");
@@ -1917,7 +2045,15 @@ function boot(
   /** Where focus should land when the detail panel closes. */
   let returnFocusTo: HTMLElement | null = null;
 
-  function select(a: Artist, { fly = false, takeFocus = false } = {}) {
+  function select(
+    a: Artist,
+    {
+      fly = false,
+      takeFocus = false,
+      returnTo = null,
+    }: { fly?: boolean; takeFocus?: boolean; returnTo?: HTMLElement | null } = {},
+  ) {
+    if (dead) return;
     if (selected === a) {
       deselect();
       return;
@@ -1931,30 +2067,28 @@ function boot(
     syncA11y();
     draw();
     if (takeFocus) {
-      returnFocusTo = a11yButtons.get(a.id) || null;
+      returnFocusTo = returnTo || a11yButtons.get(a.id) || null;
       detail.focus();
     }
   }
 
   function deselect() {
-    if (selectedFrontier) {
-      selectedFrontier = null;
-      detail.hidden = true;
-      detail.replaceChildren();
-      delete stage.dataset.detail;
-      draw();
+    if (!selected && !selectedFrontier) return;
+    selectedFrontier = null;
+    if (selected) {
+      selected = null;
+      options.onSelect?.(null);
     }
-    if (!selected) return;
-    selected = null;
-    options.onSelect?.(null);
     detail.hidden = true;
     detail.replaceChildren();
     delete stage.dataset.detail;
     syncA11y();
     draw();
     if (returnFocusTo) {
-      returnFocusTo.focus();
+      // A region panel is rewritten as details arrive; its buttons don't last.
+      const target = returnFocusTo.isConnected ? returnFocusTo : clusterPanel;
       returnFocusTo = null;
+      target.focus();
     }
     // REQ-16: closing changes nothing about where the visitor is looking.
   }
@@ -2240,9 +2374,9 @@ function boot(
           name: a.name,
           note: playsLabel(a),
           color: colorOf(a),
-          run: () => {
+          run: (byKeyboard) => {
             selected = null;
-            select(a, { fly: true });
+            select(a, { fly: true, takeFocus: byKeyboard, returnTo: search });
           },
         })),
     remote: options.onExplore
@@ -2364,10 +2498,13 @@ function boot(
       legendBody.hidden = false;
     }
     legendToggle.addEventListener("click", () => {
-      const open = legendToggle.getAttribute("aria-expanded") === "true";
-      legendToggle.setAttribute("aria-expanded", open ? "false" : "true");
-      legendBody.hidden = open;
+      setLegendOpen(legendToggle.getAttribute("aria-expanded") !== "true");
     }, { signal });
+  }
+
+  function setLegendOpen(open: boolean) {
+    legendToggle.setAttribute("aria-expanded", String(open));
+    legendBody.hidden = !open;
   }
 
   /* ── Cluster Focus and the Frontier (EXP-REQ-1…7) ───────────────── */
@@ -2434,6 +2571,7 @@ function boot(
     hoveredFrontier = null;
     selectedFrontier = null;
     const changed = focusCluster !== c;
+    const fromLegend = legend.contains(document.activeElement);
     focusCluster = c;
     syncLegendState();
 
@@ -2452,6 +2590,11 @@ function boot(
     frontierLoading = true;
     clusterPanel.scrollTop = 0;
     renderClusterPanel(c, members);
+    if (fromLegend) {
+      // The legend has just stepped aside, and the pressed button with it.
+      clusterPanel.focus({ preventScroll: true });
+      if (isNarrow()) setLegendOpen(false);
+    }
     frameRegion(region);
     draw();
     announce(
@@ -2623,7 +2766,9 @@ function boot(
       const li = el("li");
       const btn = el("button", "cluster__core-btn", a.name);
       btn.type = "button";
-      btn.addEventListener("click", () => select(a, { fly: true }));
+      btn.addEventListener("click", (event) =>
+        select(a, { fly: true, takeFocus: event.detail === 0, returnTo: btn }),
+      );
       li.append(btn);
       core.append(li);
     }
@@ -2685,8 +2830,12 @@ function boot(
         `${node.candidate.name}, beyond your Galaxy, connected to ` +
           `${plural(node.candidate.supportCount, "artist")} in this region — show why`,
       );
-      btn.addEventListener("click", () => {
+      btn.addEventListener("click", (event) => {
         selectFrontier(node, { fly: true });
+        if (event.detail === 0 && selectedFrontier) {
+          returnFocusTo = btn;
+          detail.focus();
+        }
       });
       li.append(btn);
       list.append(li);
@@ -2976,6 +3125,11 @@ function boot(
       return selected;
     },
 
+    openArtist(name) {
+      const a = artists.find((x) => norm(x.name) === norm(name));
+      if (a && a.r > 0 && !selected && !selectedFrontier) select(a);
+    },
+
     /* ── exploration hooks (EXP §5, §14) ──────────────────────────── */
 
     focusCluster(id) {
@@ -3095,6 +3249,7 @@ function boot(
       frontier = [];
       frontierImages.clear();
       legendButtons.clear();
+      finder.close();
       if (owner !== mine) return; // a successor already owns the page
       clusterPanel.hidden = true;
       clusterPanel.replaceChildren();
@@ -3106,7 +3261,6 @@ function boot(
       legendList.replaceChildren();
       tip.hidden = true;
       search.value = "";
-      finder.close();
     },
   };
   let seeded = false;
@@ -3126,6 +3280,11 @@ function boot(
   veil.hidden = true;
   canvas.style.cursor = "grab";
   nudge();
+  // Something typed while this map was loading was answered by the last one.
+  // Its list closes when it is retired, which happens right after this.
+  queueMicrotask(() => {
+    if (!dead) finder.rerun();
+  });
 
   return view_;
 }

@@ -355,9 +355,8 @@ The search box in the bar goes to any artist: the ones on screen and in the
 Galaxy first, then whatever Last.fm finds by that name. The map's own search
 offers those too, as artists beyond the map.
 
-The trail along the top is the answer to *how do I get back*: every hop
-appends to it, every entry is clickable, Back walks it, browser Back walks
-it too, and "Return to Galaxy" restores the map — still built, still framed
+The bar along the top is the answer to *how do I get back*: it says where
+you are, Back retraces every hop, browser Back does too, and "Return to Galaxy" restores the map — still built, still framed
 on whatever region the exploration started from. `?explore=<artist>` carries
 the current system in the URL; the trail itself lives in session history,
 and artist names rather than cluster ids are the anchors, because a name

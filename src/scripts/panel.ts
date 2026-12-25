@@ -27,12 +27,15 @@ export function rewriteInPlace(panel: HTMLElement, write: () => void) {
   (same ?? panel).focus({ preventScroll: true });
 }
 
-/** Whether a key press belongs to a text box or an open dialog. */
+/**
+ * Whether a key press belongs to a text box or an open dialog. Escape has
+ * nothing to do in an empty box, so there it goes to what is behind it.
+ */
 export function keyIsTaken(e: KeyboardEvent): boolean {
   if (document.querySelector("dialog[open]")) return true;
   return (
-    e.target instanceof HTMLElement &&
-    (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")
+    e.target instanceof HTMLInputElement &&
+    !(e.key === "Escape" && !e.target.value)
   );
 }
 

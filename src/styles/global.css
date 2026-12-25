@@ -360,16 +360,16 @@ p { margin: 0; }
 .legend__body {
   border-top: 1px solid var(--border);
   padding: 0.6rem 0.7rem 0.7rem;
-  max-height: min(19rem, 42vh);
+  max-height: min(21rem, 42vh);
   overflow-y: auto;
 }
 .legend__note {
   font-size: 0.72rem;
   line-height: 1.5;
   color: var(--text-faint);
-  margin-bottom: 0.55rem;
+  margin-top: 0.55rem;
 }
-.legend__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.1rem; }
+.legend__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
 .legend__btn {
   width: 100%;
   display: flex;
@@ -522,7 +522,7 @@ p { margin: 0; }
   text-transform: uppercase;
   color: var(--green);
 }
-.detail__near { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.12rem; }
+.detail__near { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.12rem; }
 .near {
   width: 100%;
   display: flex;
@@ -1073,7 +1073,7 @@ p { margin: 0; }
   line-height: 1.5;
   color: var(--text-faint);
 }
-.cluster__frontier { list-style: none; margin: 0.45rem 0 0; padding: 0; display: grid; gap: 0.12rem; }
+.cluster__frontier { list-style: none; margin: 0.45rem 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.12rem; }
 .frontier-item {
   appearance: none;
   -webkit-appearance: none;
@@ -1135,6 +1135,8 @@ p { margin: 0; }
 .stage[data-explore="true"] .controls,
 .stage[data-explore="true"] .legend,
 .stage[data-explore="true"] .cluster,
+.stage[data-explore="true"] .stage__a11y,
+.stage[data-explore="true"] .stage__note,
 .stage[data-explore="true"] #detail { display: none !important; }
 
 /* Entering and leaving Exploration Mode are the same camera move as
@@ -1247,8 +1249,8 @@ p { margin: 0; }
 }
 
 .detail--explore {
-  top: calc(var(--pad) + 3.9rem);
-  max-height: calc(100% - 3.9rem - 2 * var(--pad));
+  top: calc(var(--pad) + var(--explore-bar, 3.2rem) + 0.6rem);
+  max-height: calc(100% - var(--explore-bar, 3.2rem) - 0.6rem - 2 * var(--pad));
 }
 .explore__zoom { display: flex; gap: 0.25rem; }
 .finder--explore { flex: 0 1 15rem; }
@@ -1295,4 +1297,100 @@ p { margin: 0; }
   .explore__actions { flex: 1 1 100%; margin-left: 0; gap: 0.25rem; }
   .explore__zoom { margin-right: auto; }
   .explore__btn { padding: 0.55rem 0.45rem; font-size: 0.66rem; white-space: nowrap; }
+}
+
+/* ---------- messages on the map ---------- */
+.stage__note {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.stage__note[hidden] { display: none; }
+.notice {
+  position: absolute;
+  z-index: 10;
+  left: 50%;
+  bottom: var(--pad);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: max-content;
+  max-width: min(34rem, calc(100% - 2 * var(--pad)));
+  padding: 0.6rem 0.7rem 0.6rem 0.9rem;
+  background: var(--bg-soft);
+  border: 1px solid var(--gold-soft);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  font-size: 0.86rem;
+}
+.notice[hidden] { display: none; }
+.notice .explore__btn { flex: 0 0 auto; }
+.notice__action { color: var(--gold); }
+
+/* Results are wider than the box when the box is small, and lie over
+   everything else while they are open. */
+.controls:has(.finder__results:not([hidden])) { z-index: 9; }
+.controls .finder { z-index: 1; }
+.finder__results { right: auto; width: max(100%, min(21rem, calc(100vw - 2 * var(--pad)))); }
+
+.period__short { display: none; }
+@media (max-width: 56rem) {
+  .period__long { display: none; }
+  .period__short { display: inline; }
+  .explore__period { display: none; }
+  .controls .finder { flex-basis: 11rem; }
+}
+
+/* Reading the method note scrolls the page; the map keeps its size. */
+.app:has(.about:not([hidden])) { height: auto; }
+.app:has(.about:not([hidden])) .stage { flex: 0 0 max(16rem, calc(100dvh - 11rem)); }
+.app:has(.about:not([hidden])) .about { max-height: none; }
+
+/* A phone on its side: every line counts. */
+@media (max-height: 30rem) {
+  .app { min-height: 17rem; }
+  .caption__scope { display: none; }
+  .legend__body { max-height: 9rem; }
+}
+@media (max-height: 30rem) and (min-width: 44.01rem) {
+  /* The bar stays on one line; pinching does what its zoom buttons do. */
+  .explore__bar { flex-wrap: nowrap; }
+  .explore__zoom { display: none; }
+  .finder--explore { flex: 1 1 8rem; }
+}
+
+/* Fingers need more room than a mouse pointer. */
+@media (pointer: coarse) {
+  .period { padding: 0.75rem 0.55rem; }
+  .period--timeline { padding-left: 0.6rem; }
+  .zoom__btn { min-width: 2.5rem; height: 2.5rem; }
+  .finder__input { padding: 0.65rem 0.75rem; font-size: 1rem; }
+  .finder__result { padding: 0.7rem 0.5rem; }
+  .caption { padding-block: 0.3rem; row-gap: 0; }
+  .caption__meta { row-gap: 0; }
+  .caption__link { padding: 0.65rem 0; }
+  .detail__close { padding: 0.8rem 0.85rem; top: 0.1rem; right: 0.1rem; }
+  .cluster__step { padding: 0.65rem 0.9rem; }
+  .cluster__core-btn,
+  .tag-toggle { padding: 0.55rem 0.8rem; }
+  .near,
+  .frontier-item { padding: 0.65rem 0.4rem; }
+  .legend__toggle { padding: 0.85rem 0.7rem; }
+  .legend__btn { padding: 0.65rem 0.35rem; }
+  .explore__btn { padding: 0.8rem 0.6rem; }
+  .explore__zoom .explore__btn { min-width: 2.5rem; }
+  .timeline__btn,
+  .timeline__exit { padding: 0.75rem 0.7rem; }
+  .timeline__frame { padding: 0.75rem 0.6rem; }
+}
+@media (pointer: coarse) and (max-width: 44rem) {
+  .explore__btn { padding: 0.8rem 0.4rem; }
+  /* Pinching does the same, and the row is full without them. */
+  .explore__zoom { display: none; }
+  .explore__actions { justify-content: flex-end; }
+  .controls .finder { flex-basis: 6rem; }
 }

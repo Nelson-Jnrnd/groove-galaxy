@@ -111,6 +111,8 @@ let barOwner: BarOwner | null = null;
 
 export async function startTimeline(host: TimelineHost): Promise<void> {
   const { state, stale } = host;
+  // Left while this file was still downloading.
+  if (host.signal.aborted || stale()) return;
   const bar = $<HTMLDivElement>("timeline");
   const frameList = $<HTMLUListElement>("timeline-frames");
   const summaryEl = $<HTMLDivElement>("timeline-summary");
@@ -126,6 +128,21 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   const life = new AbortController();
   const signal = life.signal;
   let torn = false;
+  const note = $<HTMLParagraphElement>("stage-note");
+
+  /**
+   * The button that asked for this timeline. It is disabled while the frames
+   * load, which would drop a keyboard visitor out of the bar.
+   */
+  const pressed = document.activeElement;
+  const held =
+    pressed instanceof HTMLButtonElement && bar?.contains(pressed) ? pressed : null;
+  function restoreFocus() {
+    const active = document.activeElement;
+    if (held?.isConnected && (active === document.body || active === held)) {
+      held.focus({ preventScroll: true });
+    }
+  }
 
   // Declared up here because the shell, and therefore `teardown`, exists
   // before any of the data does: a first request that fails must still be
@@ -141,13 +158,18 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     if (transition) cancelAnimationFrame(transition);
     life.abort();
     if (barOwner !== mine) return;
+    if (note) note.hidden = true;
     if (before && !before.torn) {
       barOwner = before;
       before.takeBack();
+      restoreFocus();
       return;
     }
     barOwner = null;
+    // The bar takes the focused button with it; the way back in is next best.
+    const inside = Boolean(bar?.contains(document.activeElement));
     if (bar) bar.hidden = true;
+    if (inside) $("timeline-enter")?.focus({ preventScroll: true });
     if (frameList) frameList.replaceChildren();
     if (summaryEl) summaryEl.replaceChildren();
   }
@@ -334,6 +356,8 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
       const label = frames.get(selected)?.label || selected;
       return `${plural(plays, "play")} · ${label}`;
     },
+    imageCaption: () =>
+      `${state.user} · ${frames.get(selected)?.label || selected}`,
     // The year's own rank is in the temporal block below; ranking by the
     // whole range's totals here would just disagree with it.
     rankLine: () => null,
@@ -373,6 +397,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     ready = true;
     show(selected, { animate: false });
     setPlayEnabled(true);
+    restoreFocus();
     // Artwork, tags and better cluster names, once the map is usable.
     void enrich(artists, clusters, {
       onArtists: () => {},
@@ -538,6 +563,21 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     head.textContent = frame.label;
     summaryEl.append(head);
 
+    view.setCaptionScope(
+      `${state.user}'s Last.fm listening in ${frame.label}, reconstructed from ` +
+        `Last.fm's weekly charts: ${plural(summary.activeArtists, "artist")} ` +
+        `played that ${unit}, sized by plays in ${frame.label}. Positions are the ` +
+        `same in every ${unit} — only the listening moves.`,
+    );
+    view.setStatus(
+      `${frame.label} · ${plural(summary.totalPlays, "mapped play")}` +
+        (summary.complete ? "" : ` · partial ${unit}`),
+    );
+    if (note) {
+      note.hidden = summary.activeArtists > 0;
+      note.textContent = `Nothing on the map for ${frame.label}.`;
+    }
+
     if (summary.totalPlays === 0) {
       // §42 — an empty year is a fact about the account, not a broken frame.
       line(`Very little listening recorded in ${frame.label}.`);
@@ -585,17 +625,6 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
         "timeline__fact timeline__fact--quiet",
       );
     }
-
-    view.setCaptionScope(
-      `${state.user}'s Last.fm listening in ${frame.label}, reconstructed from ` +
-        `Last.fm's weekly charts: ${plural(summary.activeArtists, "artist")} ` +
-        `played that ${unit}, sized by plays in ${frame.label}. Positions are the ` +
-        `same in every ${unit} — only the listening moves.`,
-    );
-    view.setStatus(
-      `${frame.label} · ${plural(summary.totalPlays, "mapped play")}` +
-        (summary.complete ? "" : ` · partial ${unit}`),
-    );
   }
 
   /* ── the artist panel, in a year (§37) ─────────────────────────────── */

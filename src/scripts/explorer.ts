@@ -458,6 +458,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
   let labelHits: { tag: string; angle: number; halfWidth: number; radius: number }[] = [];
 
   const images = new Map<string, HTMLImageElement>();
+  /** Whose picture is held at the size the middle of the view needs. */
+  const detailed = new Set<string>();
 
   if (shell) shell.hidden = false;
   if (canvas) canvas.hidden = false;
@@ -512,6 +514,9 @@ export function startExplorer(host: ExplorerHost): Explorer {
    * hop to another artist) moves the middle back.
    */
   function recentre(force = false) {
+    // The panel hangs below the bar, which wraps when there is little room.
+    const barHeight = bar?.offsetHeight;
+    if (barHeight) stage.style.setProperty("--explore-bar", `${barHeight}px`);
     const free = { top: bar ? bar.offsetTop + bar.offsetHeight + 12 : 0, right: width, bottom: height };
     if (panelOpen && panel) {
       if (isNarrow()) free.bottom = height * 0.54;
@@ -1187,7 +1192,9 @@ export function startExplorer(host: ExplorerHost): Explorer {
     if (panel) panel.scrollTop = 0;
     setStatus(
       stuck
-        ? "No further strong connections found here. That is a legitimate end of the road — go back, or return to your Galaxy."
+        ? next.neighbours.length || galaxy.has(norm(next.anchor.name))
+          ? "No further strong connections found here. That is a legitimate end of the road — go back, or return to your Galaxy."
+          : `Last.fm lists nobody close to "${next.anchor.name}". If the name looks off, search for it above.`
         : "",
     );
     announce(
@@ -1508,14 +1515,17 @@ export function startExplorer(host: ExplorerHost): Explorer {
             // whichever transition frame happened to draw this node first,
             // every time a System's artwork was new — exactly the dropped
             // frames review reported ("doesn't happen once it's loaded").
-            if (saveData || images.has(key)) return;
+            const large = node === anchorPlaced?.node;
+            const done = () => images.has(key) && (!large || detailed.has(key));
+            if (saveData || (done() && node.image)) return;
             const url = node.image || (await api.artwork(node.name, { urgent: true }).catch(() => ""));
             if (dead || token !== hop || !url) return;
             node.image = url;
-            if (node === anchorPlaced?.node) renderPanel();
+            if (large) renderPanel();
+            if (done()) return;
             const img = new Image();
             img.referrerPolicy = "no-referrer";
-            img.src = sized(url, node === anchorPlaced?.node ? DETAIL_PX : THUMB_PX);
+            img.src = sized(url, large ? DETAIL_PX : THUMB_PX);
             try {
               await img.decode();
             } catch {
@@ -1523,6 +1533,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
             }
             if (dead || token !== hop || !img.naturalWidth) return;
             images.set(key, img);
+            if (large) detailed.add(key);
             draw();
           })(),
           (async () => {

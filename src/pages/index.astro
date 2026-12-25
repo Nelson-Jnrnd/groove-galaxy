@@ -55,6 +55,16 @@ const DEFAULT_USER = "NestorDHCP";
         </div>
       </div>
 
+      <!-- A year with nothing in it says so, rather than being a black map. -->
+      <p class="stage__note quiet" id="stage-note" hidden></p>
+
+      <!-- A load that failed while an earlier map was on screen. -->
+      <div class="notice" id="notice" hidden>
+        <p id="notice-text"></p>
+        <button type="button" class="explore__btn notice__action" id="notice-action"></button>
+        <button type="button" class="explore__btn" id="notice-close" aria-label="Dismiss">✕</button>
+      </div>
+
       <!-- ─── Controls ─── -->
       <div class="controls">
         <div class="finder" id="finder">
@@ -99,8 +109,9 @@ const DEFAULT_USER = "NestorDHCP";
             class="period period--timeline"
             id="timeline-enter"
             aria-pressed="false"
+            aria-label="Explore over time"
             title="Move through this account's listening year by year"
-          >Explore over time →</button>
+          ><span class="period__long">Explore over time</span><span class="period__short">Timeline</span> →</button>
         </div>
 
         <div class="zoom" role="group" aria-label="Zoom and view">
@@ -133,6 +144,7 @@ const DEFAULT_USER = "NestorDHCP";
           <span class="legend__chev" aria-hidden="true">▸</span>
         </button>
         <div class="legend__body" id="legend-body" hidden>
+          <ul class="legend__list" id="legend-list"></ul>
           <p class="legend__note">
             Colours mark groups the similarity data fell into on its own. Each
             name is the tag most distinctive to that group's artists — a
@@ -140,7 +152,6 @@ const DEFAULT_USER = "NestorDHCP";
             by. Pick one to zoom into that region and see the artists sitting
             just beyond it.
           </p>
-          <ul class="legend__list" id="legend-list"></ul>
         </div>
       </div>
 

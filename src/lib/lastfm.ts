@@ -416,9 +416,14 @@ export async function searchArtists(query: string, limit = 6): Promise<string[]>
  * personal, which is nearly all of the cost of a map.
  */
 export async function forgetListening(user: string, limit: number): Promise<void> {
+  // The week in progress is filed on its own, and is the one that has moved.
+  const weeks = (await cache.get<ChartWeek[]>("charts", user)) ?? [];
   await Promise.all([
     ...PERIODS.map((p) => cache.remove("top", `${user}|${p.value}|${limit}`)),
     cache.remove("charts", user),
+    ...weeks
+      .slice(-2)
+      .map((w) => cache.remove("chartLive", `${user}|${w.from}|${w.to}`)),
   ]);
 }
 

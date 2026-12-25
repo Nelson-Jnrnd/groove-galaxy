@@ -12,7 +12,8 @@ export interface Suggestion {
   note: string;
   /** Colour of the dot; without one it is drawn as an empty ring. */
   color?: string;
-  run: () => void;
+  /** `byKeyboard` tells whether to move the focus to what this opens. */
+  run: (byKeyboard: boolean) => void;
 }
 
 export interface FinderOptions {
@@ -32,6 +33,8 @@ export interface Finder {
   /** Empty the box and close the list. */
   clear(): void;
   close(): void;
+  /** Answer again whatever is in the box, now that this finder owns it. */
+  rerun(): void;
 }
 
 const MAX_LOCAL = 8;
@@ -71,9 +74,9 @@ export function wireFinder(options: FinderOptions): Finder {
     close();
   }
 
-  function choose(item: Suggestion) {
+  function choose(item: Suggestion, byKeyboard: boolean) {
     clear();
-    item.run();
+    item.run(byKeyboard);
   }
 
   function message(text: string) {
@@ -109,7 +112,7 @@ export function wireFinder(options: FinderOptions): Finder {
       li.append(dot, name, note);
       li.addEventListener("mousedown", (e) => {
         e.preventDefault();
-        choose(item);
+        choose(item, false);
       });
       list.append(li);
     });
@@ -204,7 +207,7 @@ export function wireFinder(options: FinderOptions): Finder {
     } else if (e.key === "Enter") {
       e.preventDefault();
       const target = shown[Math.max(cursor, 0)];
-      if (target) choose(target);
+      if (target) choose(target, true);
     } else if (e.key === "Escape" && input.value) {
       // Clearing the box is all this Escape does; the next one can close
       // whatever is open behind it.
@@ -214,5 +217,14 @@ export function wireFinder(options: FinderOptions): Finder {
     }
   }, { signal });
 
-  return { clear, close };
+  return {
+    clear,
+    close,
+    rerun() {
+      const query = fold(input.value.trim());
+      if (!query) return;
+      if (document.activeElement === input) run();
+      else options.onQuery?.(query);
+    },
+  };
 }
