@@ -788,7 +788,10 @@ export function start(): void {
             // artist again counts as a new request.
             wanted = { ...wanted, explore: stillAt };
             showing = wanted;
-            history.replaceState(history.state, "", toSearch(wanted));
+            // The hop's own address goes, so that Back has nothing to trip on.
+            const from = (history.state as { from?: string | null } | null)?.from;
+            if (from && norm(from) === norm(stillAt)) history.back();
+            else history.replaceState(history.state, "", toSearch(wanted));
           },
           onExit: () => go({ ...wanted, explore: null }),
         });
@@ -1242,6 +1245,8 @@ function boot(
     } else if (turned && selected) {
       // The panel has moved from the side to the bottom, or the other way.
       flyToArtist(selected, true);
+    } else if (turned && focusCluster && onRegion) {
+      frameRegion(regionOf(membersOf(focusCluster)));
     }
     draw();
   }

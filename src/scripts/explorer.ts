@@ -970,8 +970,12 @@ export function startExplorer(host: ExplorerHost): Explorer {
    * One hop. EXP-REQ-13 — exactly one similarity lookup, for exactly the
    * artist being travelled to, and only when it is actually travelled to.
    */
+  /** A hop has been asked for and hasn't arrived or failed yet. */
+  let underway = false;
+
   async function open(name: string) {
     const token = ++request;
+    underway = true;
     // The trail only moves once there is somewhere to stand: a hop that
     // fails leaves the visitor, and the breadcrumb, where they were.
     const next = travel(state, entryFor(name));
@@ -985,12 +989,14 @@ export function startExplorer(host: ExplorerHost): Explorer {
     } catch {
       // §22 — a failed lookup never takes the exploration down with it.
       if (dead || token !== request) return;
+      underway = false;
       setStatus(`Couldn't map the area around ${anchorName}.`, anchorName);
       announce(`Couldn't map the area around ${anchorName}.`);
       if (system) host.onFailed(system.anchor.name);
       return;
     }
     if (dead || token !== request) return;
+    underway = false;
 
     state = next;
     const previous = previousAnchor(state);
@@ -1870,9 +1876,13 @@ export function startExplorer(host: ExplorerHost): Explorer {
     travelTo(name: string) {
       if (dead) return;
       if (system && norm(system.anchor.name) === norm(name)) {
-        // Already there. Whatever was on its way isn't wanted any more.
-        request++;
-        setStatus("");
+        // Already there. Whatever was on its way isn't wanted any more; a
+        // failure that has just been reported stays readable.
+        if (underway) {
+          request++;
+          underway = false;
+          setStatus("");
+        }
         return;
       }
       void open(name);
