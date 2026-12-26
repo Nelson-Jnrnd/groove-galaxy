@@ -2,28 +2,36 @@
  * Building a map, live.
  *
  * Emits as it goes rather than returning once at the end, because the
- * expensive part (one similarity call per artist) is exactly the part the
+ * slow part (one similarity call per artist) is exactly the part the
  * map does not need in order to appear. The order is:
  *
- *   1. one call for the artist set → every bubble exists, correctly sized;
+ *   1. the artist set, from the library → every bubble exists, correctly sized;
  *   2. similarity streams in → edges accumulate and the layout settles;
  *   3. groups are found once the graph is whole;
  *   4. tags and cover art arrive afterwards, enriching a map already in use.
  */
-import * as api from "./lastfm.ts";
+import * as api from "./artists.ts";
+import { norm } from "./names.ts";
 import { adjacency, louvain, type Edge, type Neighbour } from "./layout.ts";
-import { describePeriod, periodInfo, type Period } from "./period.ts";
+import { dayLabel } from "./history.ts";
+import { lastPlay, playedTogether, topArtists, type Library, type TopArtist } from "./library.ts";
+import { describePeriod, playFloor, type Period } from "./period.ts";
+
+export { norm };
 
 export interface Artist {
   id: number;
   name: string;
   plays: number;
-  url: string;
   image: string;
   tags: string[];
   r: number;
   cluster: number;
   similar: { id: number; score: number }[];
+  /** Set when those are not alike as far as anyone knows, only played together. */
+  byHabit?: boolean;
+  /** Set when their neighbours couldn't be asked for, which isn't having none. */
+  unasked?: boolean;
   /**
    * Where the layout currently has this artist. Lives here rather than
    * alongside the layout because the renderer, the hit test and the search
@@ -35,7 +43,7 @@ export interface Artist {
   y: number;
   /**
    * Rendering opacity, 0–1. Always 1 on a normal map; the timeline uses it
-   * to fade an artist the account was not listening to in the shown year
+   * to fade an artist the listener was not playing in the shown year
    * without disturbing the geometry everything else is placed by.
    */
   alpha?: number;
@@ -53,13 +61,10 @@ export interface Cluster {
 /**
  * REQ-2 — the inclusion rule, stated on the page (REQ-3).
  *
- * The cap is what keeps a live build to a few seconds (TP-REQ-14); the floor
- * drops the one-play tail, which has no similarity structure to place it by.
- * The floor itself lives with the period (TP-REQ-13) — twenty-five plays is
- * a reasonable bar across a whole history and an impossible one across a
- * week.
+ * The cap is what keeps a build to seconds (TP-REQ-14); the floor, which
+ * lives with the period (TP-REQ-13), drops the one-play tail.
  */
-export const SELECTION = { limit: 300 };
+export const SELECTION = { limit: 300, least: 3 };
 
 /** Bubble radius range, in layout units. */
 export const RADIUS = { min: 11, max: 58 };
@@ -87,9 +92,6 @@ export const PALETTE = [
   "#6fb3a8", "#b6a98c", "#8fae62", "#cf7f7f", "#7f9ec9", "#c0a5d3",
 ];
 
-export const norm = (name: string) =>
-  name.toLowerCase().normalize("NFKD").trim();
-
 /**
  * REQ-5 / OQ-7 — radius from play count, logarithmically. Play counts run
  * from thousands to tens, so a linear scale would render the tail as dust.
@@ -114,35 +116,36 @@ export interface BuildEvents {
 }
 
 export interface BuildMeta {
-  user: string;
-  period: Period;
-  profileUrl: string;
-  totalScrobbledArtists: number;
+  /** Whose listening this is, for the caption of a saved image. */
+  title: string;
   description: string;
 }
 
 export class EmptyHistoryError extends Error {}
 
+function select(period: Period, top: TopArtist[]): TopArtist[] {
+  const floor = playFloor(period, top.map((a) => a.plays));
+  return top.filter((a) => a.plays >= floor).slice(0, SELECTION.limit);
+}
+
+/** Whether there is a map in this library at all. */
+export const isMappable = (library: Library) =>
+  select("overall", topArtists(library, "overall").artists).length >= SELECTION.least;
+
 /**
- * Build the map for one account. Returns once the graph and groups are
- * complete; artwork and tags keep arriving through the callbacks after.
+ * Build the map for one period of a library. Returns once the graph and
+ * groups are complete; artwork and tags keep arriving through the callbacks
+ * after. The answer is how many artists couldn't be looked up.
  */
 export async function build(
-  user: string,
+  library: Library,
+  title: string,
   period: Period,
   events: BuildEvents,
-): Promise<Artist[]> {
-  const info = periodInfo(period);
-  const { artists: top, total } = await api.topArtists(
-    user,
-    period,
-    SELECTION.limit,
-  );
-
-  const chosen = top
-    .filter((a) => a.plays >= info.minPlays)
-    .slice(0, SELECTION.limit);
-  if (chosen.length < 3) throw new EmptyHistoryError(user);
+): Promise<number> {
+  const { artists: top, total } = topArtists(library, period);
+  const chosen = select(period, top);
+  if (chosen.length < SELECTION.least) throw new EmptyHistoryError();
 
   const plays = chosen.map((a) => a.plays);
   const minPlays = Math.min(...plays);
@@ -154,7 +157,6 @@ export async function build(
     id: i,
     name: a.name,
     plays: a.plays,
-    url: a.url,
     image: "",
     tags: [],
     r: radiusFor(a.plays, minPlays, maxPlays),
@@ -165,21 +167,22 @@ export async function build(
   }));
 
   events.onArtists(artists, {
-    user,
-    period,
-    profileUrl: api.profileUrl(user),
-    totalScrobbledArtists: total,
-    description: describePeriod(period, user, artists.length, total),
+    title,
+    description: describePeriod(period, {
+      shown: artists.length,
+      total,
+      floor: minPlays,
+      until: dayLabel(lastPlay(library)),
+    }),
   });
 
   /* ── similarity, streamed ──────────────────────────────────────────── */
 
-  const pairs = await gatherSimilarity(artists, (done, count, soFar) => {
+  const ties = await gatherSimilarity(library, chosen, (done, count, soFar) => {
     events.onEdges(prune(artists, soFar), done, count);
   });
 
-  const edges = prune(artists, pairs);
-  attachNeighbours(artists, pairs);
+  const edges = tie(artists, ties);
 
   /* ── groups ────────────────────────────────────────────────────────── */
 
@@ -191,11 +194,30 @@ export async function build(
 
   void enrich(artists, clusters, events);
 
-  return artists;
+  return ties.unasked.size;
 }
 
+/** What ties a set of artists together. Pairs are keyed "i:j", i < j. */
+export interface Ties {
+  /** How alike two artists are, from 0 to 1. */
+  pairs: Map<string, number>;
+  /**
+   * The ones the listener plays next to artists that nothing is known about.
+   * Weaker than similarity, and said to be something else on the page.
+   */
+  habits: Map<string, number>;
+  /** Artists that couldn't be looked up, by index. */
+  unasked: Set<number>;
+}
+
+const pairKey = (i: number, j: number) => (i < j ? `${i}:${j}` : `${j}:${i}`);
+
+/** A habit never pulls harder than this. */
+const HABIT = 0.5;
+const HABITS_PER_ARTIST = 5;
+
 /**
- * One similarity lookup per artist, folded into a pair → strongest-match map.
+ * One similarity lookup per artist, folded into pairs.
  *
  * Shared by the normal map and the timeline's reference graph, because it is
  * the same question in both cases: similarity is a fact about the artists,
@@ -203,36 +225,81 @@ export async function build(
  * cache is what makes the second caller nearly free.
  */
 export async function gatherSimilarity(
-  artists: Artist[],
+  library: Library,
+  artists: api.Known[],
   onProgress?: (
     done: number,
     total: number,
     pairs: Map<string, number>,
   ) => void,
-): Promise<Map<string, number>> {
+): Promise<Ties> {
+  const unknown = await api.identify(artists);
+  const unasked = new Set<number>();
+  artists.forEach((a, i) => { if (unknown.has(a.name)) unasked.add(i); });
   const index = new Map(artists.map((a, i) => [norm(a.name), i]));
-  /** pair key "i:j" (i<j) → strongest match seen in either direction */
-  const pairs = new Map<string, number>();
+  /** Per artist, how close each other one is as seen from there. */
+  const seen: Map<number, number>[] = artists.map(() => new Map());
   let done = 0;
 
+  const read = async (self: number) => {
+    const list = await api.similar(artists[self].name).catch(() => {
+      unasked.add(self);
+      return [];
+    });
+    for (const other of list) {
+      const j = index.get(norm(other.name));
+      if (j === undefined || j === self) continue;
+      if (other.match >= MIN_MATCH) seen[self].set(j, other.match);
+    }
+  };
   await Promise.all(
-    artists.map(async (artist, self) => {
-      const list = await api.similar(artist.name).catch(() => []);
-      for (const other of list) {
-        const j = index.get(norm(other.name));
-        if (j === undefined || j === self) continue;
-        if (!(other.match >= MIN_MATCH)) continue;
-        const key = self < j ? `${self}:${j}` : `${j}:${self}`;
-        pairs.set(key, Math.max(pairs.get(key) || 0, other.match));
-      }
+    artists.map(async (_, self) => {
+      await read(self);
       done++;
       // Republish the graph periodically rather than per artist — the
       // layout only needs to know roughly as often as it can react.
-      if (done % 15 === 0 || done === artists.length) {
-        onProgress?.(done, artists.length, pairs);
-      }
+      if (done % 15 === 0) onProgress?.(done, artists.length, mutual(seen));
     }),
   );
+  // Some that went unrecognised were met along the way, and can now be asked
+  // about. Left for the next visit, that map would come out different.
+  // Their neighbours can introduce a few more.
+  for (;;) {
+    const found = artists.flatMap((a, i) => (api.met(a.name) ? [i] : []));
+    if (!found.length) break;
+    await Promise.all(found.map(read));
+  }
+
+  const pairs = mutual(seen);
+  const habits = new Map<string, number>();
+  const tied = new Set([...pairs.keys()].flatMap((key) => key.split(":").map(Number)));
+  const beside = playedTogether(library, artists.map((a) => a.name));
+  artists.forEach((_, i) => {
+    if (tied.has(i) || unasked.has(i)) return;
+    const near = beside(i).slice(0, HABITS_PER_ARTIST);
+    for (const { other, score } of near) {
+      const w = (HABIT * score) / near[0].score;
+      habits.set(pairKey(i, other), Math.max(habits.get(pairKey(i, other)) || 0, w));
+    }
+  });
+  onProgress?.(artists.length, artists.length, new Map([...pairs, ...habits]));
+  return { pairs, habits, unasked };
+}
+
+/**
+ * How alike two artists are, seen from both sides. A small artist's closest
+ * is often a star, to whom they are one of hundreds; taking the better of
+ * the two views would make every one of those a perfect match. An artist
+ * without a list of their own has no view to count.
+ */
+export function mutual(seen: Map<number, number>[]): Map<string, number> {
+  const pairs = new Map<string, number>();
+  seen.forEach((others, i) => {
+    for (const [j, match] of others) {
+      const back = seen[j].size ? seen[j].get(i) ?? 0 : match;
+      pairs.set(pairKey(i, j), (match + back) / 2);
+    }
+  });
   return pairs;
 }
 
@@ -257,20 +324,30 @@ export function prune(artists: Artist[], pairs: Map<string, number>): Edge[] {
   });
 }
 
-/** Each artist's closest neighbours, for the detail panel (REQ-13/15). */
-export function attachNeighbours(artists: Artist[], pairs: Map<string, number>) {
-  const perNode: { other: number; w: number }[][] = artists.map(() => []);
-  for (const [key, w] of pairs) {
-    const [a, b] = key.split(":").map(Number);
-    perNode[a].push({ other: b, w });
-    perNode[b].push({ other: a, w });
-  }
-  perNode.forEach((entries, i) => {
-    entries.sort((x, y) => y.w - x.w);
-    artists[i].similar = entries
-      .slice(0, 6)
-      .map(({ other, w }) => ({ id: other, score: w }));
+/** Tell every artist who they are tied to, and give back the graph to draw. */
+export function tie(artists: Artist[], { pairs, habits, unasked }: Ties): Edge[] {
+  const closest = (from: Map<string, number>) => {
+    const perNode: Artist["similar"][] = artists.map(() => []);
+    for (const [key, score] of from) {
+      const [a, b] = key.split(":").map(Number);
+      perNode[a].push({ id: b, score });
+      perNode[b].push({ id: a, score });
+    }
+    return perNode.map((near) => near.sort((x, y) => y.score - x.score).slice(0, 6));
+  };
+  const alike = closest(pairs);
+  const beside = closest(habits);
+  artists.forEach((artist, i) => {
+    artist.similar = alike[i];
+    if (unasked.has(i)) artist.unasked = true;
+    // Only for those with nothing better (REQ-13/15): what an unknown artist
+    // is played next to says nothing about the artist next to them.
+    else if (!alike[i].length && beside[i].length) {
+      artist.similar = beside[i];
+      artist.byHabit = true;
+    }
   });
+  return prune(artists, new Map([...pairs, ...habits]));
 }
 
 /** Louvain community detection over the similarity graph — emergent, not authored. */
@@ -278,7 +355,10 @@ export function group(artists: Artist[], adj: Neighbour[][]): Cluster[] {
   const labels = louvain(artists.length, adj);
   const groups = new Map<number, number[]>();
   for (let i = 0; i < artists.length; i++) {
-    const key = adj[i].length ? labels[i] : -1;
+    // An artist linked to nobody belongs to no group. Having that in common
+    // with a few others doesn't make them alike.
+    if (!adj[i].length) continue;
+    const key = labels[i];
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key)!.push(i);
   }
@@ -325,6 +405,48 @@ function fallbackLabel(members: Artist[]): string {
 }
 
 /**
+ * Give each group the tag that is most distinctive to its members. A tag
+ * names one group only: where two would share it, it goes to the one it suits
+ * best, and the other makes do with its next.
+ */
+export function nameGroups(clusters: Cluster[], artists: Artist[], tagLists: string[][]) {
+  const globalCounts = new Map<string, number>();
+  for (const tag of tagLists.flat()) {
+    globalCounts.set(tag, (globalCounts.get(tag) || 0) + 1);
+  }
+
+  const candidates: { cluster: Cluster; tag: string; share: number; score: number }[] = [];
+  for (const cluster of clusters) {
+    const members = artists.filter((a) => a.cluster === cluster.id);
+    const local = new Map<string, number>();
+    for (const tag of members.flatMap((m) => tagLists[m.id])) {
+      local.set(tag, (local.get(tag) || 0) + 1);
+    }
+    for (const [tag, count] of local) {
+      const share = count / members.length;
+      if (count < 2 || share < MIN_QUALIFIED_SHARE) continue;
+      const distinctiveness = count / globalCounts.get(tag)!;
+      candidates.push({ cluster, tag, share, score: share * Math.pow(distinctiveness, 1.5) });
+    }
+    // No tag common enough to be worth naming it by leaves it named after
+    // its own artists.
+    cluster.label = fallbackLabel(members);
+  }
+
+  const named = new Set<Cluster>();
+  const taken = new Set<string>();
+  for (const { cluster, tag, share } of candidates.sort((a, b) => b.score - a.score)) {
+    if (named.has(cluster) || taken.has(tag)) continue;
+    named.add(cluster);
+    taken.add(tag);
+    // A tag that only covers part of the group says so, rather than reading
+    // as if it covered everyone.
+    cluster.label =
+      share >= MIN_LABEL_SHARE ? tag : `${tag} · ${Math.round(share * 100)}%`;
+  }
+}
+
+/**
  * Cover art and tags, fetched once the map is already on screen. Tags then
  * upgrade each group's name from its anchor artist to whichever tag is most
  * distinctive to its members (OQ-4) — common inside the group and rare
@@ -354,48 +476,10 @@ export async function enrich(
     }),
   );
 
-  const globalCounts = new Map<string, number>();
-  for (const list of tagLists) {
-    for (const tag of list) {
-      globalCounts.set(tag, (globalCounts.get(tag) || 0) + 1);
-    }
+  if (clusters.length) {
+    nameGroups(clusters, artists, tagLists);
+    events.onLabels(clusters);
   }
-
-  let improved = false;
-  for (const cluster of clusters) {
-    const members = artists.filter((a) => a.cluster === cluster.id);
-    const local = new Map<string, number>();
-    for (const m of members) {
-      for (const tag of tagLists[m.id]) {
-        local.set(tag, (local.get(tag) || 0) + 1);
-      }
-    }
-    let best = "";
-    let bestScore = 0;
-    let bestShare = 0;
-    for (const [tag, count] of local) {
-      if (count < 2) continue;
-      const share = count / members.length;
-      if (share < MIN_QUALIFIED_SHARE) continue;
-      const distinctiveness = count / (globalCounts.get(tag) || count);
-      const score = share * Math.pow(distinctiveness, 1.5);
-      if (score > bestScore) {
-        bestScore = score;
-        best = tag;
-        bestShare = share;
-      }
-    }
-    // A tag that only covers part of the group says so, rather than
-    // reading as if it covered everyone; a group with no tag common enough
-    // to be worth naming is named after its own artists instead.
-    cluster.label = !best
-      ? fallbackLabel(members)
-      : bestShare >= MIN_LABEL_SHARE
-        ? best
-        : `${best} · ${Math.round(bestShare * 100)}%`;
-    improved = true;
-  }
-  if (improved) events.onLabels(clusters);
 
   await art;
 }

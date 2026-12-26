@@ -1,11 +1,13 @@
 /**
- * The rolling listening windows Last.fm's `user.getTopArtists` supports.
+ * The listening windows a map can be drawn for.
  *
- * One place decides three things that must never drift apart: what the API
- * is asked for, what the visitor is told they are looking at, and how thin a
- * play count may be before an artist is left off the map. Twenty-five plays
- * is a sensible floor across a whole history and an absurd one across seven
- * days, so the floor travels with the period (TP-REQ-13).
+ * One place decides three things that must never drift apart: which plays are
+ * counted, what the visitor is told they are looking at, and how thin a play
+ * count may be before an artist is left off the map. Twenty-five plays is a
+ * sensible floor across a whole history and an absurd one across seven days,
+ * so the floor travels with the period (TP-REQ-13).
+ *
+ * Windows end at the last play in the history, not today (see library.ts).
  */
 
 export type Period =
@@ -18,7 +20,7 @@ export type Period =
 
 export interface PeriodInfo {
   value: Period;
-  /** What the control shows: "3M". Never the API's own name (TP-REQ-2). */
+  /** What the control shows: "3M". */
   short: string;
   /** What a settings-style list would show: "3 months". */
   label: string;
@@ -76,7 +78,7 @@ export const PERIODS: PeriodInfo[] = [
     value: "overall",
     short: "ALL",
     label: "All time",
-    phrase: "their whole history",
+    phrase: "the whole history",
     suffix: "all time",
     minPlays: 25,
   },
@@ -101,28 +103,44 @@ export function periodInfo(period: Period): PeriodInfo {
   return BY_VALUE.get(period) || BY_VALUE.get(DEFAULT_PERIOD)!;
 }
 
+/** Enough bubbles for a map to have a shape. */
+const ENOUGH = 100;
+
+/**
+ * The fewest plays that earn a bubble. A light listener, or a file with one
+ * year in it, wouldn't fill a map at the usual floor, so it comes down until
+ * there is something to see, though never to a single play. `plays` is sorted
+ * from the most down.
+ */
+export function playFloor(period: Period, plays: number[]): number {
+  const usual = periodInfo(period).minPlays;
+  return Math.min(usual, Math.max(2, plays[ENOUGH - 1] ?? 0));
+}
+
 /**
  * TP-REQ-21 — the caption for a map of this window. Never worded so that a
  * windowed play count could be read as a lifetime one.
  */
 export function describePeriod(
   period: Period,
-  user: string,
-  shown: number,
-  totalScrobbledArtists: number,
+  {
+    shown,
+    total,
+    floor,
+    until,
+  }: { shown: number; total: number; floor: number; until: string },
 ): string {
   const info = periodInfo(period);
   const count = shown.toLocaleString("en-US");
   if (period === "overall") {
     return (
-      `The ${count} artists ${user} has played most on Last.fm ` +
-      `(minimum ${info.minPlays} plays), out of ` +
-      `${totalScrobbledArtists.toLocaleString("en-US")} ever scrobbled.`
+      `The ${count} most played artists (${floor} plays or more), out of ` +
+      `${total.toLocaleString("en-US")} in the whole history, which runs until ${until}.`
     );
   }
   return (
-    `${count} artists ${user} played during ${info.phrase} on Last.fm ` +
-    `(minimum ${info.minPlays} plays in that window). Bubble size is plays ` +
+    `${count} artists played during ${info.phrase} of the history, up to ` +
+    `${until} (${floor} plays or more in that window). Bubble size is plays ` +
     `in ${info.phrase}, not lifetime plays.`
   );
 }

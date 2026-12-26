@@ -1,5 +1,10 @@
 # Where the data comes from, and why
 
+> **December 2026.** Last.fm now refuses keys whose owner has no Pro
+> subscription. The listening comes from Spotify's own export instead, and
+> similarity from ListenBrainz. What follows is the comparison as it was made
+> while Last.fm was the source.
+
 Groove Galaxy needs three things from a provider, and they are not equally
 easy to get:
 

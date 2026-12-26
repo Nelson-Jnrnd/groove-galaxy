@@ -4,9 +4,7 @@
  */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { aggregateFrame, type WeekChart } from "../src/lib/history.ts";
 import type { TemporalFrame } from "../src/lib/history.ts";
-import type { ChartWeek } from "../src/lib/lastfm.ts";
 import {
   buildStates,
   buildUniverse,
@@ -23,19 +21,13 @@ import { adjacency, type Edge } from "../src/lib/layout.ts";
 
 /* ─── fixtures ───────────────────────────────────────────────────────── */
 
-const week = (fromIso: string, toIso: string): ChartWeek => ({
-  from: Math.floor(Date.parse(fromIso) / 1000),
-  to: Math.floor(Date.parse(toIso) / 1000),
-});
-
-/** A frame built the way the app builds one: out of a week's chart. */
 function frameOf(id: string, entries: [string, number][]): TemporalFrame {
-  const w = week(`${id}-06-03T00:00:00Z`, `${id}-06-10T00:00:00Z`);
-  const chart: WeekChart = {
-    week: w,
-    artists: entries.map(([name, plays]) => ({ name, plays, url: "" })),
+  return {
+    id,
+    label: id,
+    totalPlays: entries.reduce((sum, [, plays]) => sum + plays, 0),
+    artists: new Map(entries),
   };
-  return aggregateFrame(id, [chart]);
 }
 
 function artistsOf(names: string[]): Artist[] {
@@ -43,7 +35,6 @@ function artistsOf(names: string[]): Artist[] {
     id,
     name,
     plays: 0,
-    url: "",
     image: "",
     tags: [],
     r: 10,
@@ -236,16 +227,6 @@ test("comparisons are absent when there is no previous frame", () => {
   assert.equal(summary.biggestRiser, null);
   assert.equal(summary.biggestFaller, null);
   assert.equal(summary.retained, 0);
-});
-
-test("an incomplete frame is carried through to the summary", () => {
-  const w = week("2024-06-03T00:00:00Z", "2024-06-10T00:00:00Z");
-  const frame = aggregateFrame("2024", [
-    { week: w, artists: [{ name: "Muse", plays: 10, url: "" }] },
-    { week: w, artists: null },
-  ]);
-  const table = buildStates(artistsOf(["Muse"]), [frame]);
-  assert.equal(summarise(frame, table, [], null).complete, false);
 });
 
 /* ─── geography ──────────────────────────────────────────────────────── */

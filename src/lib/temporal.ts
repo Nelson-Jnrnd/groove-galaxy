@@ -295,7 +295,6 @@ export interface FrameSummary {
   label: string;
   totalPlays: number;
   activeArtists: number;
-  complete: boolean;
   topArtist: string | null;
   biggestRiser: { name: string; from: number; to: number } | null;
   biggestFaller: { name: string; from: number; to: number } | null;
@@ -338,9 +337,6 @@ export function summarise(
       const before = playsIn(a, previousFrameId);
       if (now > 0 && before > 0) retained++;
       if (now > 0 && before === 0) {
-        // "New" only within the range on screen; whether it is the account's
-        // literal first ever scrobble is a claim this data cannot support
-        // (§39), so callers word it as a first chart appearance.
         if (a.firstSeen === frame.id) newThisFrame.push(a.name);
         else returning.push(a.name);
       }
@@ -369,7 +365,6 @@ export function summarise(
     label: frame.label,
     totalPlays,
     activeArtists: active.length,
-    complete: frame.complete,
     topArtist: top?.name || null,
     biggestRiser: riser,
     biggestFaller: faller,

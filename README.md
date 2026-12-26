@@ -1,15 +1,13 @@
 # Groove Galaxy
 
-An explorable map of the artists in a Last.fm listening history. One bubble
+An explorable map of the artists in a Spotify listening history. One bubble
 per artist, sized by how much they have actually been played, positioned so
-that artists the data says are alike end up near each other. Pan, zoom,
-search, click a bubble to see why it sits where it does.
+that artists people play together end up near each other. Pan, zoom, search,
+click a bubble to see why it sits where it does.
 
-The map is **built live in the browser**. There is no precomputed dataset, no
-server and no scheduled job: opening the page reads Last.fm directly, draws
-every bubble within about a second, and lets the layout settle over the next
-few seconds while you watch. Whatever it looks up is cached in your browser,
-so coming back is close to instant.
+The history comes from the file Spotify gives anyone who asks for their own
+data. It is **read in the browser and stays there**: there is no server, no
+account and no key. Without a file, the page shows an invented listener.
 
 It answers a different question than the `/music` page on
 [nelson-j.ch](https://nelson-j.ch): that one says *what is playing right
@@ -18,14 +16,14 @@ now*, this one says *what does the whole shape of my listening look like*.
 Two controls decide *which* listening it draws:
 
 - a **period selector** (`7D · 1M · 3M · 6M · 1Y · ALL`) rebuilds the map
-  from any of Last.fm's rolling windows, so "what have I actually been
+  from the last week, month, … or year of the history, so "what have I actually been
   playing this month" is one click from "what have I ever played";
-- **Explore over time** leaves the rolling windows behind and reconstructs
-  the account's calendar years from Last.fm's weekly charts, so the same
-  galaxy can be watched filling, emptying and refilling year by year.
+- **Explore over time** cuts the same history into calendar years or months,
+  so the galaxy can be watched filling, emptying and refilling.
 
 The product requirements live in [`SPEC.md`](./SPEC.md), and the temporal
-ones in [`docs/temporal-spec.md`](./docs/temporal-spec.md). This README covers
+ones in [`docs/temporal-spec.md`](./docs/temporal-spec.md). Both were
+written when the listening came from Last.fm. This README covers
 what was actually built and, in §"Decisions", what each of the spec's open
 questions was resolved to.
 
@@ -36,24 +34,31 @@ questions was resolved to.
   personal site.
 - The map itself is a single **canvas 2D** surface (`src/scripts/map.ts`).
   No charting or graph library: at three hundred bubbles the whole frame is a
-  few hundred arcs, and drawing it by hand keeps the bundle at ~6 kB gzipped
+  few hundred arcs, and drawing it by hand keeps the bundle small
   and the pan/zoom exactly as responsive as it needs to be.
 - No runtime backend and no build-time data step: the deployed site is an
-  HTML file, a stylesheet and about 20 kB of JavaScript.
+  HTML file, a stylesheet, about 45 kB of JavaScript (gzipped) and the
+  example.
 
 ## Project structure
 
 ```
 src/
 ├── lib/
-│   ├── lastfm.ts          # browser Last.fm client: pooled, backing off, cached
+│   ├── spotify.ts         # reading the history file, in both its formats
+│   ├── zip.ts             # just enough ZIP to open the archive it comes in
+│   ├── library.ts         # a history as columns, what a period covers, storage
+│   ├── example.ts         # the invented listener
+│   ├── artists.ts         # ListenBrainz and MusicBrainz: pooled, batched, cached
+│   ├── names.ts           # when two spellings are the same artist
 │   ├── cache.ts           # IndexedDB store, one lifetime per kind of entry
 │   ├── layout.ts          # MDS seed, force simulation (steppable), clustering
 │   ├── period.ts          # the rolling windows: labels, play floors, captions
-│   ├── viewstate.ts       # what the URL means (account · period · year)
-│   ├── history.ts         # weekly charts → calendar frames
+│   ├── viewstate.ts       # what the URL means (library · period · year)
+│   ├── history.ts         # play dates → calendar frames
 │   ├── temporal.ts        # temporal universe, per-year state, derived facts
 │   ├── explore.ts         # galaxy vs frontier, systems, trails, placement
+│   ├── labels.ts          # which names fit on the canvas without colliding
 │   └── build.ts           # orchestrates a live build, emitting as it goes
 ├── layouts/BaseLayout.astro
 ├── components/SiteHeader.astro
@@ -61,14 +66,18 @@ src/
 ├── scripts/
 │   ├── map.ts             # rendering, interaction, and which view is on screen
 │   ├── timeline.ts        # the temporal controller (loaded only on demand)
-│   └── explorer.ts        # System View: travelling outward (also on demand)
+│   ├── explorer.ts        # System View: travelling outward (also on demand)
+│   ├── importer.ts        # the dialog a history comes in and goes out by
+│   ├── finder.ts          # the search box both of them use
+│   └── panel.ts           # rewriting a panel without losing the reader's place
 └── styles/global.css
 
+scripts/build-example.ts   # makes public/example.json
 test/                      # node --test, no browser: the arithmetic and the URLs
 ```
 
-The split is the point: data retrieval (`lastfm`, `history`) → temporal model
-(`temporal`) → graph and layout (`build`, `layout`) → rendering and UI
+The split is the point: data (`spotify`, `library`, `artists`) → temporal model
+(`history`, `temporal`) → graph and layout (`build`, `layout`) → rendering and UI
 (`scripts/`). Nothing under `lib/` touches a canvas, which is what lets the
 year-by-year arithmetic be tested without one.
 
@@ -83,41 +92,66 @@ npm run check            # astro type/diagnostics check
 npm test                 # node --test (Node 22+, no browser needed)
 ```
 
-## Whose map
+## The history file
 
-Any public Last.fm account. "Map another account" in the caption strip opens
-a username prompt, and `?user=<name>` does the same thing from a URL — so a
-map is shareable and survives the back button.
+Spotify sends it on request: [privacy page](https://www.spotify.com/account/privacy/),
+"Download your data", "Extended streaming history", then confirm by email. It
+takes up to 30 days. The page takes the .zip as it is, or the .json files in
+it. The smaller "Account data" export, which has the last year, works too.
 
-There is no sign-in and no OAuth, because none is needed:
-`user.getTopArtists` is a public read. Nothing about a visitor leaves their
-browser; the accounts they have looked at are remembered locally so the
-prompt can offer them back, and those maps are close to instant because the
-cache already holds them.
+- A play counts from thirty seconds on. Podcasts, audiobooks and videos don't.
+- The same file given twice counts once. Where both formats cover the same
+  time, the extended one is believed.
+- Only artists, titles and dates are kept, in an IndexedDB of their own. The
+  rest of the file (IP addresses, devices) is dropped on reading.
+- A new file replaces the old one. If it has fewer plays, the page asks.
+- "Delete it" removes the history and everything looked up for it.
 
-This deliberately supersedes SPEC NG1 ("not a multi-user product"). The
-original reasoning was that a per-visitor map would need a backend; building
-live in the browser removed that, and with it the reason to say no.
+What leaves the browser: names of the most played artists with up to five of
+their songs, to ListenBrainz; requests for their covers, to the Cover Art
+Archive; and what is typed in the search box, to MusicBrainz.
+
+There is no Spotify login because Spotify limits apps without a registered
+business to a handful of users, and doesn't share play counts. Apple Music
+could be added the same way, from its own export, once there is a real file
+to build it against.
+
+### The example
+
+`public/example.json` is an invented listener: 167 real artists, and how often
+each was played from 2019 to 2026. It ships with their similarity, genres and
+covers, so the first visit needs no lookups. To remake it:
+
+```bash
+node --experimental-strip-types scripts/build-example.ts
+```
 
 ## How a map gets built
 
-Ordered so that the map exists long before it is finished:
+1. **The artist set** is counted from the history. Every bubble exists at
+   once, correctly sized, arranged on an even spiral.
+2. **Who they are.** ListenBrainz knows artists by id. A name alone isn't
+   enough (there are a dozen Nirvanas), so each artist is recognised by up to
+   five of the listener's own songs, a hundred per request. The artist most of
+   the songs agree on wins, because any one of them can lead to a cover band.
+3. **Similarity** is one request per artist, eight at a time: the artists that
+   ListenBrainz users play in the same sittings, as a share of the closest
+   one. Asking for several artists at once looks cheaper, but the service then
+   lists each neighbour under only one of them. The strength of a tie is the
+   average of how both artists see it.
 
-1. **The artist set** — one `user.getTopArtists` call. Every bubble now
-   exists, correctly sized, arranged on an even spiral. About a second in;
-   the map is already pannable and searchable.
-2. **Similarity** — one `artist.getSimilar` per artist, twenty at a time,
-   restricted to artists *also on this map*. Edges accumulate, and the force
-   simulation runs a few passes per frame, so the map visibly reorganises
-   itself from a ring into clusters instead of appearing after a freeze.
-3. **Groups** — Louvain community detection over the finished graph, which
-   is what colours the bubbles.
-4. **Tags and artwork** — fetched afterwards, in the background, behind the
-   foreground work in the same request pool. Groups are named after their
-   heaviest artist until tags arrive and a better name can be derived.
+   Real histories hold many artists ListenBrainz can't say anything about: a
+   fifth of the map in one, two thirds in another. Those are tied, more
+   weakly, to the artists the listener plays them next to, and their panel
+   says so.
+4. **Groups** come from Louvain community detection over the finished graph,
+   which is what colours the bubbles.
+5. **Genres and covers** follow in the background, fifty artists per request.
+   Groups are named after their heaviest artist until then.
 
-Measured on a 300-artist account: **first bubbles at ~1s, complete at ~5s**,
-and **~0.6s with nothing fetched at all** on a second visit.
+Measured with 300 artists and nothing cached: bubbles in half a second,
+complete in about 30 seconds. On the next visit, about one second. Covers are
+only fetched for bubbles big enough on screen to show one.
 
 ## Periods, and years
 
@@ -128,35 +162,23 @@ kind, so they do not sit in one selector.
 
 ### The rolling period
 
-`?period=` takes one of Last.fm's own windows — `7day`, `1month`, `3month`,
-`6month`, `12month`, `overall` — and anything missing or unrecognised means
-`overall`, which is what every URL written before this feature existed says.
-Changing it rebuilds the map in place: the URL updates, Back and Forward
-work, and the account is never re-typed.
+`?period=` takes `7day`, `1month`, `3month`, `6month`, `12month` or `overall`,
+and anything else means `overall`. Changing it rebuilds the map in place.
 
-Bubble size is always plays **inside the chosen window**. The play floor
-moves with it (2 plays over a week, 3 over a month, … 25 over a lifetime),
-because a 25-play bar that is sensible across fifteen years empties a
-seven-day map completely.
+Periods count back from the last play in the file, not from today. A file
+takes weeks to arrive and is then kept for months, so "the last 7 days" would
+otherwise be empty.
 
-What does *not* change is similarity: whether Daft Punk is close to Justice
-has nothing to do with which weeks you are looking at, so the similarity,
-tag and artwork caches are shared across every period and every account. A
-period switch usually only has to fetch the artists it has not seen before.
+Bubble size is always plays **inside the chosen window**. The play floor moves
+with it (2 plays over a week, 25 over a lifetime), and comes down for a light
+listener until a hundred artists are on the map.
 
 ### The timeline
 
-`user.getTopArtists` cannot answer "2019". `user.getWeeklyChartList` and
-`user.getWeeklyArtistChart` can, one week at a time, so a year is
-reconstructed by adding its weeks up.
+Every play has its own date, so a year is exactly what was played in it. Dates
+are UTC, which is how Spotify writes them.
 
-Weeks straddle New Year, and a weekly total cannot honestly be split across
-the days inside it — so **each week is attributed whole, to the year
-containing its midpoint**. A chart covering 29 Dec → 5 Jan counts as the new
-year. It is deterministic, it gives away as often as it takes, and the method
-note says so on the page.
-
-Then one thing is built and never rebuilt:
+One thing is built and never rebuilt:
 
 - **one artist universe** — every year's top 50, unioned, topped up by total
   plays, capped at 300. A one-year obsession gets in on the strength of that
@@ -172,51 +194,38 @@ bounded nudge — never more than ~24 units from where the reference layout put
 them — rather than a fresh force simulation, because "the electronic corner
 grew" is a fact about listening and "everything moved" is not.
 
-Nothing historical is fetched until somebody presses **Explore over time**: a
-decade is roughly five hundred requests, and no ordinary map load has any
-business spending that. Completed weeks are immutable, so they are cached for
-years; the week in progress gets half an hour. The second visit costs
-nothing.
+The timeline runs from the first play to the last. Quiet years in between
+stay, because a quiet year is a real thing to see.
 
-Frames are trimmed to the span the account actually listened in — Last.fm
-hands back a chart for every week since registration, including the years
-before anything was played. Quiet years *inside* that span stay, because a
-quiet year is a real thing to see.
+**Months.** The *Years / Months* switch opens the same history month by month
+(`?view=timeline&month=2024-08`).
+
+## When a lookup fails
+
+Every request has twenty seconds. Failures are tried five times with growing
+pauses, three times when somebody is watching, and being throttled is waited
+out. After 32 failures in a row the service counts as down and the rest give
+up at once. The map is still drawn, says how many artists couldn't be looked
+up, and offers to try again.
+
+A failure is never stored as an empty answer. Real empty answers (an artist
+without genres or covers) are kept for a day.
+
+## Saving
+
+**save** writes the current view to a PNG, with the period
+underneath. Covers are requested again with CORS for it, since a canvas with
+other sites' images on it can't be read; any that are refused are drawn as
+plain bubbles.
 
 ## The cache
 
 The observation it is built on: **similarity is not personal.** That Daft
-Punk is close to Justice is true of everybody's map, so it is worth keeping
-for a month and is equally useful to whoever's history gets drawn next. Tags
-and artwork are the same. Only play counts belong to one person, and those
-are the one thing that must stay current.
-
-So `src/lib/cache.ts` files entries by kind, each with its own lifetime —
-similarity, tags and art for 30 days, top artists for 6 hours, the weekly
-chart list for a day, a finished weekly chart for ten years and the week in
-progress for half an hour — in IndexedDB
-(localStorage is synchronous, so it would stutter the layout, and it caps out
-around 5 MB). Entries are evicted least-recently-used past a ceiling, and
-every failure path — private browsing, disabled storage, eviction — lands on
-"cache miss" and nothing worse.
-
-The payoff is not only the reload. Two accounts with overlapping taste share
-their similarity entries, so the second map anyone builds in the same browser
-is partly paid for already.
-
-### Credentials
-
-None that are new. The account (`NestorDHCP`) and the read-only Last.fm API
-key are the same public pair the personal site's `/music` page already ships
-in its page source. They are baked into the client, which is where they have
-to be — the map is built in the browser, so there is nothing server-side to
-hide them behind. That is only acceptable because the key is read-only and
-sees nothing but public scrobble data.
-
-Note that going live raised the traffic on that key from a dozen calls per
-visitor to roughly 900. Last.fm does throttle (`error 29`), and the client
-backs off and retries when it happens; the per-browser cache is what keeps a
-returning visitor from spending any of that budget at all.
+Punk is close to Justice is true of everybody's map. `src/lib/cache.ts` files
+what was looked up by kind (who a name is, similarity, genres, covers,
+listener counts), for 30 days each, in IndexedDB. Past a ceiling, covers go
+first and similarity last. Every failure path (private browsing, disabled
+storage) lands on "cache miss" and nothing worse.
 
 ## Decisions
 
@@ -225,10 +234,11 @@ resolved to, and why.
 
 A fuller comparison of Last.fm against Spotify, ListenBrainz and Deezer —
 including a measured bake-off on this map's own artists — is in
-[`docs/data-providers.md`](./docs/data-providers.md).
+[`docs/data-providers.md`](./docs/data-providers.md). It was written before Last.fm
+started refusing keys without a Pro subscription in December 2026.
 
-**OQ-1 — Similarity signal and layout.** Similarity is Last.fm's own
-`artist.getSimilar` match score, which is derived from listening behaviour
+**OQ-1 — Similarity signal and layout.** Similarity is
+ListenBrainz's session-based score, which is derived from listening behaviour
 rather than editorial genre tags — exactly the kind of signal REQ-8 asks for.
 Layout is MDS-seeded force-directed placement. MDS alone gives good global
 structure but piles bubbles on top of each other; a force pass alone is at
@@ -241,14 +251,14 @@ as a project site. Canvas over SVG because three hundred bubbles with artwork
 would be three hundred live DOM nodes to hit-test and repaint; canvas over
 WebGL because at this size WebGL buys nothing and costs a dependency.
 
-**OQ-3 — Inclusion rule.** All-time top 300 artists, minimum 25 plays. The
-cap keeps the map explorable and the build inside Last.fm's rate limits; the
+**OQ-3 — Inclusion rule.** Top 300 artists, minimum 25 plays all-time. The
+cap keeps the map explorable and the build to seconds; the
 floor drops the one-play tail, which has no similarity structure to place it
 by anyway. Stated verbatim under the map, and again in the method note
 (REQ-3).
 
 **OQ-4 — Cluster labels.** Groups are labelled, but nothing is labelled *by
-hand*. Each group's name is whichever Last.fm tag is most distinctive to its
+hand*. Each group's name is whichever MusicBrainz genre (or country) is most distinctive to its
 members — common inside the group and comparatively rare outside it, so the
 groups don't all come out called "electronic". A group whose members share no
 tags at all is named after its most-played artist. The legend says plainly
@@ -264,14 +274,12 @@ ever embedded after all. **This side is ready; the link on `/music` itself
 still needs adding in the personal site repo** — see "Still to do".
 
 **OQ-6 — Snapshot mechanics.** *Superseded.* There is no snapshot. The map
-is built live in the browser on every visit and cached there, which is what
+is built in the browser on every visit and what it needs is cached there, which is what
 made the weekly job, the committed dataset and the "as of" staleness notice
-all unnecessary — and retires SPEC NG2, REQ-25 and REQ-32 with them. The
-trade is that a Last.fm outage now means no map at all rather than a stale
-one; the quiet state says so.
+all unnecessary — and retires SPEC NG2, REQ-25 and REQ-32 with them.
 
 **OQ-7 — Bubble scale.** Logarithmic, radius from ~11 to ~58 layout units.
-The play-count distribution runs from 5,567 down to 25, so a linear scale
+Play counts run from thousands down to 25, so a linear scale
 would render most of the map as invisible dust. Monotonic in plays either way
 (REQ-5).
 
@@ -283,7 +291,7 @@ since it isn't a function of position.
 
 ## Beyond the map
 
-The map is the territory this account has actually listened to. Last.fm's
+The map is the territory the listener has actually played. The
 similarity data reaches further than that, and exploration is the part that
 crosses the border — without ever pretending the far side is part of the
 map (`docs/exploration-spec.md`).
@@ -305,7 +313,7 @@ Two ways in, answering two different questions:
   deliberately: on the map it means plays, and an artist beyond the map has
   none to show.
 
-Choosing any artist re-centres on them and asks Last.fm about exactly that
+Choosing any artist re-centres on them and asks about exactly that
 one artist, so a hop outward costs one similarity lookup and the whole thing
 can go on indefinitely without downloading a graph. Opening a region, or a
 system for an artist already on the map, usually costs nothing at all — the
@@ -319,9 +327,12 @@ the period you picked, and is not evidence that anybody has never listened
 to them. The frontier's visual language is a neutral fill and a dashed rim
 rather than another hue, so the distinction survives greyscale.
 
-The trail along the top is the answer to *how do I get back*: every hop
-appends to it, every entry is clickable, Back walks it, browser Back walks
-it too, and "Return to Galaxy" restores the map — still built, still framed
+The search box in the bar goes to any artist: the ones on screen and in the
+Galaxy first, then whatever MusicBrainz finds by that name, best known first. The map's own search
+offers those too, as artists beyond the map.
+
+The bar along the top is the answer to *how do I get back*: it says where
+you are, Back retraces every hop, browser Back does too, and "Return to Galaxy" restores the map — still built, still framed
 on whatever region the exploration started from. `?explore=<artist>` carries
 the current system in the URL; the trail itself lives in session history,
 and artist names rather than cluster ids are the anchors, because a name
@@ -368,46 +379,12 @@ system announces itself once — "Exploring Justice. 6 related artists are in
 your Galaxy and 10 are beyond it." — and the recentring animation is skipped
 entirely when reduced motion is asked for.
 
-## Known risk: the shared API key
-
-Going live took the key from a dozen calls per visitor to roughly 900 — one
-per artist for similarity, plus tags and artwork in the background. Last.fm
-does throttle (`error 29`), and testing this repeatedly trips it: a run that
-rebuilt several full maps back to back saw 177 of 922 responses rate-limited.
-The client backs off and retries, so the map still completes, but it takes
-longer.
-
-One visitor building one map is nowhere near that. But if this page ever gets
-real traffic, the levers in order of how much they buy and how little they
-cost are:
-
-(The timeline adds a different kind of spending: one request per week of the
-account's life, roughly 500 for a decade, paid once and then cached for
-years. It only ever happens when a visitor explicitly asks for it.)
-
-1. **Cut the background 600.** Tags and artwork are two-thirds of the volume
-   and pure enrichment. Tags only name the groups, so sampling the dozen
-   heaviest artists per group would give the same labels for a fraction of
-   the calls — at the cost of the per-artist tag chips in the detail panel.
-2. **Lower the artist cap.** 300 → 150 roughly halves everything and still
-   makes a rich map (~2s instead of ~5s).
-3. **Get a key of its own**, rather than sharing with `/music`.
-
 ## Still to do
-
-- **Searching while exploring.** In a system, the search box steps aside:
-  the map's search selects bubbles on a map that is not currently on screen.
-  Searching the loaded exploration graph — and, later, any Last.fm artist —
-  is the obvious next thing (exploration spec §16).
 
 - **Exploring a year.** Exploration runs from rolling-period maps only. The
   timeline holds its artist universe and its geography still on purpose, so
   "the artists around my 2018 galaxy" is a different question and deserves
   its own design (exploration spec §19).
-
-- **Monthly resolution.** The data model already carries frame ids of the
-  shape `2024-08`, the URL parser already accepts `?month=`, and
-  `history.ts` aggregates at either resolution — only the UI is missing.
 
 - **Add the link on the personal site.** `/music` needs a link out to this
   map (REQ-27). It lives in a different repository

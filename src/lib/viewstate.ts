@@ -1,17 +1,18 @@
 /**
  * What the URL says the page is showing.
  *
- * A map's identity is its account plus either a rolling window
- * (`?user=X&period=3month`) or a historical frame
- * (`?user=X&view=timeline&year=2024`). The two are mutually exclusive views
- * of the same account (§41), so one small parser owns the whole question and
+ * A map is either a rolling window (`?period=3month`) or a historical frame
+ * (`?view=timeline&year=2024`) of one library: the visitor's own, or the
+ * example (`?library=example`). The two are mutually exclusive views of the
+ * same history (§41), so one small parser owns the whole question and
  * both the map and the timeline read the answer rather than each guessing at
  * the query string.
  */
+import type { LibraryId } from "./library.ts";
 import { DEFAULT_PERIOD, parsePeriod, type Period } from "./period.ts";
 
 export interface ViewState {
-  user: string;
+  library: LibraryId;
   /** The rolling window; kept even in timeline mode, so leaving restores it. */
   period: Period;
   mode: "map" | "timeline";
@@ -45,7 +46,6 @@ function parseExplore(raw: string | null): string | null {
   return name;
 }
 
-/** Frames are years for now; the id shape leaves room for "2024-08" (TE-REQ-4). */
 const YEAR = /^\d{4}$/;
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -53,14 +53,20 @@ export function isFrameId(value: string): boolean {
   return YEAR.test(value) || MONTH.test(value);
 }
 
-export function parseView(search: string, defaultUser: string): ViewState {
+/**
+ * `hasMine` is whether this browser holds a history of the visitor's own.
+ * Without one there is only the example, whatever the address asks for: a
+ * link from somebody else can't bring their listening with it.
+ */
+export function parseView(search: string, hasMine: boolean): ViewState {
   const params = new URLSearchParams(search);
-  const user = (params.get("user") || "").trim() || defaultUser;
+  const library: LibraryId =
+    hasMine && params.get("library") !== "example" ? "mine" : "example";
   const period = parsePeriod(params.get("period"));
   const timeline = (params.get("view") || "").trim().toLowerCase() === "timeline";
   if (!timeline) {
     return {
-      user,
+      library,
       period,
       mode: "map",
       frame: null,
@@ -68,11 +74,9 @@ export function parseView(search: string, defaultUser: string): ViewState {
     };
   }
 
-  // `month` is accepted ahead of monthly resolution shipping, so a link made
-  // later still opens the right account rather than 404-ing on a parameter.
   const raw = (params.get("year") || params.get("month") || "").trim();
   return {
-    user,
+    library,
     period,
     mode: "timeline",
     frame: raw && isFrameId(raw) ? raw : null,
@@ -83,13 +87,13 @@ export function parseView(search: string, defaultUser: string): ViewState {
 }
 
 /**
- * The canonical query string for a state. Defaults are omitted so the
- * all-time map keeps the plain `?user=` URL it has always had, and playback
- * never appears at all (TE-REQ-27).
+ * The canonical query string for a state, or "" for the visitor's own
+ * all-time map. Defaults are omitted, and playback never appears at all
+ * (TE-REQ-27).
  */
 export function toSearch(state: ViewState): string {
   const params = new URLSearchParams();
-  params.set("user", state.user);
+  if (state.library === "example") params.set("library", "example");
   if (state.mode === "timeline") {
     params.set("view", "timeline");
     if (state.frame) {
@@ -102,7 +106,8 @@ export function toSearch(state: ViewState): string {
     if (state.period !== DEFAULT_PERIOD) params.set("period", state.period);
     if (state.explore) params.set("explore", state.explore);
   }
-  return `?${params.toString()}`;
+  const query = params.toString();
+  return query && `?${query}`;
 }
 
 /**
@@ -114,7 +119,7 @@ export function toSearch(state: ViewState): string {
  */
 export function sameView(a: ViewState, b: ViewState): boolean {
   return (
-    a.user.toLowerCase() === b.user.toLowerCase() &&
+    a.library === b.library &&
     a.mode === b.mode &&
     (a.mode === "timeline"
       ? a.frame === b.frame

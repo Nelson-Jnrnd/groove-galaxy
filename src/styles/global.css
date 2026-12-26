@@ -177,7 +177,7 @@ p { margin: 0; }
   background: var(--bg);
   touch-action: none;   /* pan/pinch belong to the map (REQ-21) */
 }
-.stage__canvas { display: block; width: 100%; height: 100%; }
+.stage__canvas { position: absolute; inset: 0; display: block; }
 
 /* ---------- loading / empty veil ---------- */
 .stage__veil {
@@ -278,6 +278,7 @@ p { margin: 0; }
 .finder__dot { width: 0.55rem; height: 0.55rem; border-radius: 50%; flex: 0 0 auto; }
 .finder__name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .finder__plays { font-family: var(--mono); font-size: 0.68rem; color: var(--text-faint); flex: 0 0 auto; }
+.finder__dot--beyond { border: 1px dashed var(--text-dim); }
 .finder__empty { padding: 0.5rem; font-size: 0.82rem; color: var(--text-faint); }
 
 .zoom { display: flex; gap: 0.35rem; flex: 0 0 auto; }
@@ -298,6 +299,7 @@ p { margin: 0; }
   backdrop-filter: blur(8px);
   transition: color 0.15s ease, border-color 0.15s ease;
 }
+.zoom__btn:disabled { opacity: 0.4; cursor: default; }
 .zoom__btn--wide { font-size: 0.72rem; letter-spacing: 0.06em; }
 .zoom__btn:hover { color: var(--text); border-color: var(--border-strong); }
 
@@ -333,8 +335,14 @@ p { margin: 0; }
   border-radius: 10px;
   backdrop-filter: blur(10px);
   overflow: hidden;
+  /* However short the map is, the button that closes the list stays on it. */
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100% - 2 * var(--pad));
 }
+.legend[hidden] { display: none; }
 .legend__toggle {
+  flex: 0 0 auto;
   width: 100%;
   display: flex;
   align-items: center;
@@ -358,16 +366,16 @@ p { margin: 0; }
 .legend__body {
   border-top: 1px solid var(--border);
   padding: 0.6rem 0.7rem 0.7rem;
-  max-height: min(19rem, 42vh);
+  max-height: min(21rem, 42vh);
   overflow-y: auto;
 }
 .legend__note {
   font-size: 0.72rem;
   line-height: 1.5;
   color: var(--text-faint);
-  margin-bottom: 0.55rem;
+  margin-top: 0.55rem;
 }
-.legend__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.1rem; }
+.legend__list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.1rem; }
 .legend__btn {
   width: 100%;
   display: flex;
@@ -520,7 +528,7 @@ p { margin: 0; }
   text-transform: uppercase;
   color: var(--green);
 }
-.detail__near { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.12rem; }
+.detail__near { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.12rem; }
 .near {
   width: 100%;
   display: flex;
@@ -688,6 +696,14 @@ p { margin: 0; }
 .timeline__fact { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .timeline__fact--quiet { color: var(--text-faint); }
 
+/* Months run to dozens of buttons; the row scrolls, the rest stays put. */
+.timeline__resolution {
+  display: flex;
+  flex: 0 0 auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+}
+
 /* The artist panel, in a year (§37) */
 .detail__temporal {
   margin-top: 0.6rem;
@@ -808,7 +824,7 @@ p { margin: 0; }
   }
   .legend { width: min(13rem, 55vw); }
   .controls { gap: 0.4rem; }
-  .finder { flex: 1 1 auto; }
+  .finder { flex: 1 1 8rem; }
   .zoom__btn { min-width: 1.95rem; height: 1.95rem; padding: 0 0.4rem; }
   /* The inclusion rule still has to be legible (REQ-3), but it must not eat
      a quarter of a phone screen — the full sentence is in the method note. */
@@ -828,7 +844,7 @@ p { margin: 0; }
   .stage:has(.detail:not([hidden])) .legend { display: none; }
 }
 
-/* ---------- "try another account", inside the quiet states ---------- */
+/* ---------- "try again", inside the quiet states ---------- */
 .veil__retry {
   appearance: none;
   -webkit-appearance: none;
@@ -846,115 +862,132 @@ p { margin: 0; }
 }
 .veil__retry:hover { border-color: var(--green-soft); color: var(--green); }
 
-/* ---------- account dialog ---------- */
-.account {
-  width: min(24rem, calc(100vw - 2rem));
+/* ---------- bringing in a history ---------- */
+.caption__go {
+  padding: 0.4rem 0.8rem;
+  color: var(--bg);
+  background: var(--gold);
+  border-radius: 8px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.caption__go:hover { color: var(--bg); background: var(--gold-soft); }
+
+.import {
+  width: min(33rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
   padding: 0;
+  overflow-y: auto;
   color: var(--text);
   background: var(--bg-soft);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
 }
-.account::backdrop {
+.import::backdrop {
   background: rgba(10, 10, 9, 0.72);
   backdrop-filter: blur(3px);
 }
-.account__form { padding: 1.25rem; display: grid; gap: 0.65rem; }
-.account__h {
+.import__inner { position: relative; padding: 1.4rem; display: grid; gap: 1.1rem; }
+.import__h {
   margin: 0;
-  font-size: 1.05rem;
+  padding-right: 2.2rem;
+  font-size: 1.15rem;
   font-weight: 600;
   letter-spacing: -0.005em;
 }
-.account__note {
-  font-size: 0.82rem;
+.import__close {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  width: 2.6rem;
+  height: 2.6rem;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-size: 1rem;
+}
+.import__close:hover { color: var(--text); }
+.import__steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.import__steps > li { counter-increment: step; position: relative; padding-left: 2.1rem; }
+.import__steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+  border: 1px solid var(--gold-soft);
+  border-radius: 50%;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+}
+.import__steps h3 { margin: 0 0 0.2rem; font-size: 0.93rem; font-weight: 600; }
+.import__steps p,
+.import__own { font-size: 0.87rem; line-height: 1.55; color: var(--text-dim); }
+.import__steps strong { color: var(--text); font-weight: 600; }
+.import__drop {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  padding: 1.1rem;
+  text-align: center;
+  cursor: pointer;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+}
+.import__drop:hover,
+.import__drop.is-over { border-color: var(--gold); background: rgba(227, 178, 60, 0.06); }
+.import__drop:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
+.import__drop:has(:disabled) { opacity: 0.5; cursor: progress; }
+.import__pick {
+  padding: 0.55rem 1rem;
+  color: var(--bg);
+  background: var(--gold);
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.import__hint { font-size: 0.8rem; color: var(--text-faint); }
+.import__steps .import__status,
+.import__steps .import__error { margin-top: 0.6rem; }
+.import__steps .import__error { color: var(--gold); }
+.import__note {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
   line-height: 1.55;
   color: var(--text-faint);
 }
-.account__input {
-  width: 100%;
-  appearance: none;
-  -webkit-appearance: none;
-  font-family: var(--sans);
-  font-size: 0.95rem;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 0.55rem 0.75rem;
-}
-.account__input::placeholder { color: var(--text-faint); }
-.account__input:focus { border-color: var(--green-soft); outline: none; }
-.account__input:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
-.account__error {
-  font-family: var(--mono);
-  font-size: 0.74rem;
-  color: var(--gold);
-}
-
-.account__recent { margin-top: 0.15rem; }
-.account__recent-head {
-  font-family: var(--mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: var(--green);
-  margin-bottom: 0.4rem;
-}
-.account__recent-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-.account__recent-btn {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  padding: 0.25rem 0.6rem;
-  color: var(--text-dim);
-  background: none;
+.import__own {
+  padding: 0.8rem 0.9rem;
   border: 1px solid var(--border);
-  border-radius: 999px;
-  font-family: var(--sans);
-  font-size: 0.8rem;
+  border-radius: 10px;
 }
-.account__recent-btn:hover {
+.import__own-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.import__btn {
+  padding: 0.5rem 0.85rem;
   color: var(--text);
-  border-color: var(--border-strong);
-  background: rgba(236, 233, 225, 0.05);
-}
-
-.account__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  margin-top: 0.35rem;
-}
-.account__btn {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  padding: 0.5rem 0.9rem;
-  color: var(--text-dim);
   background: none;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  font-family: var(--sans);
-  font-size: 0.87rem;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.83rem;
 }
-.account__btn:hover { color: var(--text); }
-.account__btn--go {
-  color: var(--bg);
-  background: var(--gold);
-  border-color: var(--gold);
-  font-weight: 500;
-}
-.account__btn--go:hover { background: var(--gold-soft); border-color: var(--gold-soft); color: var(--bg); }
+.import__btn:hover { border-color: var(--green-soft); color: var(--green); }
 
 /* ------------------------------------------------------------------ *
    Exploration Mode (EXP §7, §9, §11)
@@ -987,13 +1020,31 @@ p { margin: 0; }
 @media (prefers-reduced-motion: no-preference) {
   .cluster { animation: panel-in 0.18s ease both; }
 }
+.cluster__top { display: flex; align-items: center; gap: 0.25rem; padding-right: 1.6rem; }
+.cluster__step {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding: 0.2rem 0.5rem;
+  color: var(--text-dim);
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+  line-height: 1.2;
+}
+.cluster__step:hover { color: var(--text); border-color: var(--border-strong); }
+/* The region panel stands where the legend does. It has its own way to the
+   next group, so the legend steps aside instead of showing through. */
+.stage:has(.cluster:not([hidden])) .legend { display: none; }
 .cluster__kicker {
+  margin-right: auto;
   font-family: var(--mono);
   font-size: 0.66rem;
   letter-spacing: 0.11em;
   text-transform: uppercase;
   color: var(--green);
-  padding-right: 1.6rem;
 }
 .cluster__title {
   display: flex;
@@ -1045,7 +1096,7 @@ p { margin: 0; }
   line-height: 1.5;
   color: var(--text-faint);
 }
-.cluster__frontier { list-style: none; margin: 0.45rem 0 0; padding: 0; display: grid; gap: 0.12rem; }
+.cluster__frontier { list-style: none; margin: 0.45rem 0 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.12rem; }
 .frontier-item {
   appearance: none;
   -webkit-appearance: none;
@@ -1107,6 +1158,8 @@ p { margin: 0; }
 .stage[data-explore="true"] .controls,
 .stage[data-explore="true"] .legend,
 .stage[data-explore="true"] .cluster,
+.stage[data-explore="true"] .stage__a11y,
+.stage[data-explore="true"] .stage__note,
 .stage[data-explore="true"] #detail { display: none !important; }
 
 /* Entering and leaving Exploration Mode are the same camera move as
@@ -1207,6 +1260,9 @@ p { margin: 0; }
 .trail__sep { color: var(--text-faint); font-size: 0.8rem; flex: 0 0 auto; }
 
 .explore__status {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
   width: fit-content;
   max-width: 100%;
   padding: 0.25rem 0.5rem;
@@ -1215,7 +1271,13 @@ p { margin: 0; }
   font-size: 0.78rem;
 }
 
-.detail--explore { top: calc(var(--pad) + 5.5rem); }
+.detail--explore {
+  top: calc(var(--pad) + var(--explore-bar, 3.2rem) + 0.6rem);
+  max-height: calc(100% - var(--explore-bar, 3.2rem) - 0.6rem - 2 * var(--pad));
+}
+.explore__zoom { display: flex; gap: 0.25rem; }
+.finder--explore { flex: 0 1 15rem; }
+.finder--explore .finder__input { padding: 0.32rem 0.6rem; font-size: 0.82rem; }
 .near__badge {
   font-family: var(--mono);
   font-size: 0.6rem;
@@ -1248,5 +1310,145 @@ p { margin: 0; }
     width: auto;
     max-height: 46%;
   }
-  .trail__step { max-width: 7rem; }
+  .trail__step { max-width: 9rem; }
+  /* The bar becomes rows of its own: where you are, where to go, and the
+     buttons, which have to stay on one line. */
+  .trail { flex: 1 1 100%; }
+  .finder--explore { flex: 1 1 100%; }
+  .explore__period { display: none; }
+  .explore { grid-template-columns: minmax(0, 1fr); }
+  .explore__actions { flex: 1 1 100%; margin-left: 0; gap: 0.25rem; }
+  .explore__zoom { margin-right: auto; }
+  .explore__btn { padding: 0.55rem 0.45rem; font-size: 0.66rem; white-space: nowrap; }
+}
+
+/* ---------- messages on the map ---------- */
+.stage__note {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.stage__note[hidden] { display: none; }
+.notice {
+  position: absolute;
+  z-index: 10;
+  left: 50%;
+  bottom: var(--pad);
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: max-content;
+  max-width: min(34rem, calc(100% - 2 * var(--pad)));
+  padding: 0.6rem 0.7rem 0.6rem 0.9rem;
+  background: var(--bg-soft);
+  border: 1px solid var(--gold-soft);
+  border-radius: var(--radius);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  font-size: 0.86rem;
+}
+.notice[hidden] { display: none; }
+.notice .explore__btn { flex: 0 0 auto; }
+.notice__action { color: var(--gold); }
+
+/* Results are wider than the box when the box is small, and lie over
+   everything else while they are open. */
+.controls:has(.finder__results:not([hidden])) { z-index: 9; }
+.controls .finder { z-index: 1; }
+.finder__results { right: auto; width: max(100%, min(21rem, calc(100vw - 2 * var(--pad)))); }
+
+.period__short { display: none; }
+@media (max-width: 56rem) {
+  .period__long { display: none; }
+  .period__short { display: inline; }
+  .explore__period { display: none; }
+  .controls .finder { flex-basis: 11rem; }
+}
+
+/* Reading the method note scrolls the page; the map keeps its size. */
+.app:has(.about:not([hidden])) { height: auto; }
+.app:has(.about:not([hidden])) .stage { flex: 0 0 max(16rem, calc(100dvh - 11rem)); }
+.app:has(.about:not([hidden])) .about { max-height: none; }
+
+/* A phone on its side: every line counts. */
+@media (max-height: 30rem) {
+  .app { min-height: 17rem; }
+  .caption__scope { display: none; }
+  .legend__body { max-height: 9rem; }
+}
+@media (max-height: 30rem) and (min-width: 44.01rem) {
+  /* The bar stays on one line; pinching does what its zoom buttons do. */
+  .explore__bar { flex-wrap: nowrap; }
+  .explore__zoom { display: none; }
+  .finder--explore { flex: 1 1 8rem; }
+}
+
+/* Fingers need more room than a mouse pointer. */
+@media (pointer: coarse) {
+  .period { padding: 0.75rem 0.55rem; }
+  .period--timeline { padding-left: 0.6rem; }
+  .zoom__btn { min-width: 2.5rem; height: 2.5rem; }
+  .finder__input { padding: 0.65rem 0.75rem; font-size: 1rem; }
+  .finder__result { padding: 0.7rem 0.5rem; }
+  .caption { padding-block: 0.3rem; row-gap: 0; }
+  .caption__meta { row-gap: 0; }
+  .caption__link { padding: 0.65rem 0; }
+  .caption__go { padding: 0.65rem 0.9rem; }
+  .import__btn { padding: 0.75rem 0.95rem; }
+  .detail__close { padding: 0.8rem 0.85rem; top: 0.1rem; right: 0.1rem; }
+  .cluster__step { padding: 0.65rem 0.9rem; }
+  .cluster__core-btn,
+  .tag-toggle { padding: 0.55rem 0.8rem; }
+  .near,
+  .frontier-item { padding: 0.65rem 0.4rem; }
+  .legend__toggle { padding: 0.85rem 0.7rem; }
+  .legend__btn { padding: 0.65rem 0.35rem; }
+  .explore__btn { padding: 0.8rem 0.6rem; }
+  .explore__zoom .explore__btn { min-width: 2.5rem; }
+  .timeline__btn,
+  .timeline__exit { padding: 0.75rem 0.7rem; }
+  .timeline__frame { padding: 0.75rem 0.6rem; }
+}
+@media (pointer: coarse) and (max-width: 44rem) {
+  .explore__btn { padding: 0.8rem 0.4rem; }
+  /* Pinching does the same, and the row is full without them. */
+  .explore__zoom { display: none; }
+  .explore__actions { justify-content: flex-end; }
+  .controls .finder { flex-basis: 6rem; }
+}
+
+/* The exploration box can sit at the right-hand end of its bar. */
+@media (min-width: 44.01rem) {
+  .finder--explore .finder__results { left: auto; right: 0; }
+}
+
+/* Small screens: the timeline's own lines give way to the map, and the page
+   scrolls rather than squeezing it. */
+@media (max-width: 44rem), (max-height: 30rem) {
+  .timeline__summary {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* Fades out where there is more to scroll to. */
+    padding-right: 3rem;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 3rem), transparent);
+  }
+  .timeline__fact { flex: 0 0 auto; max-width: none; }
+  .timeline:has(.timeline__summary:not(:empty)) .timeline__status { display: none; }
+  .app:has(.timeline:not([hidden])) { height: auto; min-height: calc(100dvh - 3.25rem); }
+  .app:has(.timeline:not([hidden])) .stage { min-height: max(18rem, 60dvh); }
+  .app:has(.timeline:not([hidden])) .caption__scope { display: none; }
+  /* A cover beside the name instead of above it. */
+  .detail__art {
+    float: left;
+    width: 3.25rem;
+    height: 3.25rem;
+    margin: 0 0.8rem 0.4rem 0;
+  }
+  .detail__tags,
+  .detail__temporal,
+  .detail__links { clear: left; }
 }

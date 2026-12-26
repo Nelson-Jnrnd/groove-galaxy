@@ -4,7 +4,7 @@
  * The Galaxy stays exactly where it was, underneath this: same artists,
  * same coordinates, same focused region. What this module draws is a
  * different *level* of navigation — one artist at the centre, the artists
- * Last.fm says are closest to it arranged around them, and a trail showing
+ * ListenBrainz says are closest to it arranged around them, and a trail showing
  * how the visitor got there (EXP-PRINCIPLE-1, §14).
  *
  * Three rules shape almost everything here:
@@ -18,7 +18,7 @@
  *      else — and never claims a cluster it was never clustered into (§7);
  *   3. nothing is fetched until it is travelled to. One hop outward is one
  *      similarity lookup, which is what lets this go on indefinitely
- *      without downloading the whole of Last.fm (EXP-PRINCIPLE-3,
+ *      without downloading the whole of ListenBrainz (EXP-PRINCIPLE-3,
  *      EXP-REQ-13/24).
  *
  * Clicking a style's own label focuses it: its wedge claims half the
@@ -26,7 +26,7 @@
  * of that style from two sources — the anchor's own matches that were
  * ranked but cut for space (`System.overflow`), then, since a tag rarely
  * dominates that list on its own, a second-degree cast through whatever
- * is already on screen in that style, asking Last.fm what *they* are
+ * is already on screen in that style, asking what *they* are
  * close to (EXP-REQ-9a). The anchor itself never moves; only the shape of
  * the circle around it does.
  */
@@ -52,9 +52,12 @@ import {
   type TagArc,
   type TrailEntry,
 } from "../lib/explore.ts";
-import * as api from "../lib/lastfm.ts";
+import * as api from "../lib/artists.ts";
+import { fitLabels, insideX, shorten, type LabelBox } from "../lib/labels.ts";
 import { periodInfo, type Period } from "../lib/period.ts";
-import { announce, lastFmArtistUrl } from "./map.ts";
+import { fold, wireFinder } from "./finder.ts";
+import { announce, listenUrl } from "./map.ts";
+import { isNarrow, keyIsTaken, rewriteInPlace, showCover } from "./panel.ts";
 
 /* ─── geometry ───────────────────────────────────────────────────────── */
 
@@ -76,9 +79,14 @@ const NODE_R = 20;
  */
 const NODE_R_MIN = 12;
 const NODE_R_MAX = 50;
+/**
+ * Smallest a node is ever drawn, in screen pixels. Fitting a whole System on
+ * a phone would otherwise leave the lesser-known artists two pixels across.
+ */
+const MIN_SCREEN_R = 6;
 /** Listener counts span orders of magnitude, so size follows their log. */
-const LISTENERS_LOG_MIN = 3; // ~1,000 listeners
-const LISTENERS_LOG_MAX = 6.3; // ~2,000,000 listeners
+const LISTENERS_LOG_MIN = 2.5; // ~300 listeners
+const LISTENERS_LOG_MAX = 5.5; // ~300,000 listeners
 const TRANSITION_MS = 520;
 /**
  * Per-node enrichment (artwork, listener counts, tags) arrives one network
@@ -107,8 +115,6 @@ const WEDGE_GAP = 0.05;
  * in"), so this is well past a normal System's own neighbour cap.
  */
 const FOCUS_LIMIT = 40;
-const THUMB_PX = "64s";
-const DETAIL_PX = "174s";
 const UNCLUSTERED = "#6d6a62";
 /** The one colour "new to you" gets — a border and a small top-right badge. */
 const GREEN = "#5fa877";
@@ -303,10 +309,6 @@ function sizeForListeners(n: number): number {
   return NODE_R_MIN + (NODE_R_MAX - NODE_R_MIN) * t;
 }
 
-function sized(url: string, size: string): string {
-  return url.replace(/\/i\/u\/[^/]+\//, `/i/u/${size}/`);
-}
-
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -322,7 +324,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 export interface ExplorerHost {
   stage: HTMLDivElement;
-  user: string;
+  /** Whose Galaxy this started from. */
+  title: string;
   period: Period;
   /** Where this exploration began — what `Return to Galaxy` goes back to. */
   origin: ExploreOrigin;
@@ -335,12 +338,17 @@ export interface ExplorerHost {
    * there was no bubble to fly from (opened straight from a URL).
    */
   entryFrom?: { x: number; y: number };
+  /** Somebody was using the keyboard focus, so it has to land in here. */
+  takeFocus: boolean;
   /** The Galaxy underneath: what counts as known territory (§3, §18). */
   artists: Artist[];
   clusters: Cluster[];
   /** Somebody chose a new centre. The controller owns the URL, not this. */
   onTravel: (name: string) => void;
-  onBack: () => void;
+  /** `previous` is null where the exploration started. */
+  onBack: (previous: string | null) => void;
+  /** A hop led nowhere; this is the artist still on screen. */
+  onFailed: (stillAt: string) => void;
   onExit: () => void;
 }
 
@@ -374,6 +382,9 @@ export function startExplorer(host: ExplorerHost): Explorer {
   const backBtn = $<HTMLButtonElement>("explore-back");
   const exitBtn = $<HTMLButtonElement>("explore-exit");
   const infoBtn = $<HTMLButtonElement>("explore-info");
+  const statusBox = $<HTMLDivElement>("explore-status-box");
+  const retryBtn = $<HTMLButtonElement>("explore-retry");
+  const bar = shell?.querySelector<HTMLElement>(".explore__bar") ?? null;
   const tip = $<HTMLDivElement>("tip");
   // The detail panel is opt-in now (review — "remove the side page that is
   // always showing"): closed until asked for, reachable by keyboard either
@@ -423,8 +434,10 @@ export function startExplorer(host: ExplorerHost): Explorer {
   let fromTagArcs = new Map<string, TagArc>();
   let hovered: Placed | null = null;
   let highlighted: Placed | null = null;
-  /** Bumped on every hop; a slow similarity answer for an old one is dropped. */
+  /** Bumped when a System appears; enrichment meant for an old one is dropped. */
   let hop = 0;
+  /** Bumped on every request to go somewhere; only the latest may arrive. */
+  let request = 0;
   /**
    * A style claiming most of the circle (EXP-REQ-10a), or null. Reset on
    * every hop — focus belongs to the System it was set in, not the trail.
@@ -447,7 +460,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
   if (periodLine) {
     // §18 — which Galaxy "beyond your Galaxy" is measured against stays on
     // screen, because a 7-day Galaxy and an all-time one disagree about it.
-    periodLine.textContent = `${host.user} · ${periodInfo(host.period).label}`;
+    periodLine.textContent = `${host.title} · ${periodInfo(host.period).label}`;
   }
 
   const ctx = canvas ? canvas.getContext("2d", { alpha: false }) : null;
@@ -483,16 +496,36 @@ export function startExplorer(host: ExplorerHost): Explorer {
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    fitScale = Math.min(width, height) / ((OUTER + NODE_R_MAX + 60) * 2);
-    if (!framed) {
-      framed = true;
-      view.cx = 0;
-      view.cy = 0;
-      view.scale = fitScale;
+    recentre();
+  }
+
+  /** The view is still the one that shows the whole System. */
+  let framed = true;
+
+  /**
+   * Fit the System into what the bar and the panel leave free. Once the
+   * visitor has zoomed or dragged, the zoom is theirs and only `force` (a
+   * hop to another artist) moves the middle back.
+   */
+  function recentre(force = false) {
+    // The panel hangs below the bar, which wraps when there is little room.
+    const barHeight = bar?.offsetHeight;
+    if (barHeight) stage.style.setProperty("--explore-bar", `${barHeight}px`);
+    const free = { top: bar ? bar.offsetTop + bar.offsetHeight + 12 : 0, right: width, bottom: height };
+    if (panelOpen && panel) {
+      if (isNarrow()) free.bottom = height * 0.54;
+      else free.right = width - panel.offsetWidth - 16;
+    }
+    const w = Math.max(free.right, 80);
+    const h = Math.max(free.bottom - free.top, 80);
+    fitScale = Math.min(w, h) / ((OUTER + NODE_R_MAX + 60) * 2);
+    if (framed) view.scale = fitScale;
+    if (framed || force) {
+      view.cx = (width / 2 - w / 2) / view.scale;
+      view.cy = (height / 2 - (free.top + h / 2)) / view.scale;
     }
     draw();
   }
-  let framed = false;
 
   /* ── the frame loop ───────────────────────────────────────────────── */
 
@@ -564,7 +597,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
     // wedge that appears, disappears or resizes between layouts animates
     // in angle-space, in step with the nodes' own transition.
     const wedgeOuter = (OUTER + NODE_R_MAX + 70) * view.scale;
-    const labelRadius = wedgeOuter * 0.9;
+    // Past the outermost orbit, so a style's name is never under a node.
+    const labelRadius = wedgeOuter * 0.965;
     ctx.font = TAG_FONT;
     const labels: TagLabel[] = [];
     for (const w of currentWedges(t)) {
@@ -631,10 +665,26 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.stroke();
     }
 
+    names.length = 0;
     for (const p of placed) drawNode(p, at(p), p.fresh ? t : 1);
     drawNode(anchorPlaced, centre, 1, true);
+
+    ctx.textAlign = "center";
+    ctx.textBaseline = "top";
+    for (const label of fitLabels(names)) {
+      ctx.globalAlpha = label.alpha;
+      ctx.font = label.font;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "rgba(20, 20, 19, 0.85)";
+      ctx.strokeText(label.text, label.x, label.y);
+      ctx.fillStyle = label.always ? "#ece9e1" : "rgba(236, 233, 225, 0.75)";
+      ctx.fillText(label.text, label.x, label.y);
+    }
     ctx.globalAlpha = 1;
   }
+
+  /** Names waiting to be written, once every node has been drawn. */
+  const names: (LabelBox & { text: string; font: string; alpha: number })[] = [];
 
   function drawNode(
     p: Placed,
@@ -643,12 +693,12 @@ export function startExplorer(host: ExplorerHost): Explorer {
     isAnchor = false,
   ) {
     if (!ctx) return;
-    const r = p.r * view.scale;
+    const r = Math.max(p.r * view.scale, MIN_SCREEN_R);
     const sx = toScreenX(pos.x);
     const sy = toScreenY(pos.y);
     const emphasised = isAnchor || p === hovered || p === highlighted;
     // §7 / §21 — only two categories now (review): grey for an artist this
-    // account has already played, green — a border and a small top-right
+    // listener has already played, green — a border and a small top-right
     // badge, never colour alone — for anything new.
     const known = p.node.status === "galaxy";
     const colour = known ? UNCLUSTERED : GREEN;
@@ -701,14 +751,22 @@ export function startExplorer(host: ExplorerHost): Explorer {
     }
 
     const size = isAnchor ? 15 : clamp(r * 0.42, 11, 14);
-    ctx.textAlign = "center";
-    ctx.textBaseline = "top";
-    ctx.font = `${emphasised ? 500 : 400} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = "rgba(20, 20, 19, 0.85)";
-    ctx.strokeText(p.node.name, sx, sy + r + 6);
-    ctx.fillStyle = emphasised ? "#ece9e1" : "rgba(236, 233, 225, 0.75)";
-    ctx.fillText(p.node.name, sx, sy + r + 6);
+    const font = `${emphasised ? 500 : 400} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+    const text = emphasised && width > 800 ? p.node.name : shorten(p.node.name);
+    ctx.font = font;
+    const wide = ctx.measureText(text).width;
+    names.push({
+      text,
+      font,
+      alpha,
+      x: insideX(sx, wide, width),
+      y: sy + r + 6,
+      width: wide,
+      height: size * 1.2,
+      // Where names compete for room, the closest match keeps its own.
+      priority: p.node.match ?? 0,
+      always: emphasised,
+    });
   }
 
   /* ── pointer ──────────────────────────────────────────────────────── */
@@ -742,9 +800,11 @@ export function startExplorer(host: ExplorerHost): Explorer {
   }
 
   if (canvas) {
+    const pointers = new Map<number, Point>();
     let panning = false;
     let movedBy = 0;
     let last = { x: 0, y: 0 };
+    let pinchDistance = 0;
     const local = (e: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
       return { x: e.clientX - rect.left, y: e.clientY - rect.top };
@@ -752,30 +812,62 @@ export function startExplorer(host: ExplorerHost): Explorer {
 
     canvas.addEventListener("pointerdown", (e) => {
       canvas.setPointerCapture(e.pointerId);
-      panning = true;
-      movedBy = 0;
-      last = local(e);
+      const p = local(e);
+      pointers.set(e.pointerId, p);
+      if (pointers.size === 1) {
+        panning = true;
+        movedBy = 0;
+        last = p;
+      } else if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinchDistance = Math.hypot(a.x - b.x, a.y - b.y);
+        last = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        // Whatever these fingers do next, it isn't a tap.
+        movedBy = Infinity;
+      }
     }, { signal });
 
     canvas.addEventListener("pointermove", (e) => {
       const p = local(e);
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
       if (panning && (e.buttons || e.pointerType !== "mouse")) {
-        const dx = p.x - last.x;
-        const dy = p.y - last.y;
+        const two = pointers.size === 2 ? [...pointers.values()] : null;
+        const at = two
+          ? { x: (two[0].x + two[1].x) / 2, y: (two[0].y + two[1].y) / 2 }
+          : p;
+        const dx = at.x - last.x;
+        const dy = at.y - last.y;
         movedBy += Math.abs(dx) + Math.abs(dy);
+        // A tap's own wobble doesn't count as taking the view over.
+        if (movedBy >= 6) framed = false;
         view.cx -= dx / view.scale;
         view.cy -= dy / view.scale;
-        last = p;
+        last = at;
+        if (two) {
+          const d = Math.hypot(two[0].x - two[1].x, two[0].y - two[1].y);
+          if (pinchDistance > 0 && d > 0) zoomAbout(at.x, at.y, d / pinchDistance);
+          pinchDistance = d;
+        }
         draw();
         return;
       }
       if (e.pointerType === "mouse") setHover(hit(p.x, p.y), e.clientX, e.clientY);
     }, { signal });
 
+    /** One finger fewer. True while another is still dragging. */
+    const lift = (e: PointerEvent) => {
+      pointers.delete(e.pointerId);
+      pinchDistance = 0;
+      const rest = [...pointers.values()][0];
+      if (rest) last = rest;
+      else panning = false;
+      return Boolean(rest);
+    };
+
     const end = (e: PointerEvent) => {
       const p = local(e);
       const wasPanning = panning;
-      panning = false;
+      if (lift(e)) return;
       if (!wasPanning || movedBy >= 6 || e.type !== "pointerup") return;
       const target = hit(p.x, p.y);
       // §10 — choosing another artist is what travelling *is*.
@@ -787,26 +879,32 @@ export function startExplorer(host: ExplorerHost): Explorer {
       if (tag) setFocus(tag);
     };
     canvas.addEventListener("pointerup", end, { signal });
-    canvas.addEventListener("pointercancel", () => { panning = false; }, { signal });
+    canvas.addEventListener("pointercancel", lift, { signal });
     canvas.addEventListener("pointerleave", () => setHover(null), { signal });
 
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       const rect = canvas.getBoundingClientRect();
-      const sx = e.clientX - rect.left;
-      const sy = e.clientY - rect.top;
-      const wx = toWorldX(sx);
-      const wy = toWorldY(sy);
-      view.scale = clamp(
-        view.scale * Math.exp(-clamp(e.deltaY, -60, 60) * 0.0032),
-        fitScale * 0.4,
-        fitScale * 6,
+      zoomAbout(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        Math.exp(-clamp(e.deltaY, -60, 60) * 0.0032),
       );
-      view.cx = wx - (sx - width / 2) / view.scale;
-      view.cy = wy - (sy - height / 2) / view.scale;
-      draw();
     }, { passive: false, signal });
   }
+
+  function zoomAbout(sx: number, sy: number, factor: number) {
+    framed = false;
+    const wx = toWorldX(sx);
+    const wy = toWorldY(sy);
+    view.scale = clamp(view.scale * factor, fitScale * 0.4, fitScale * 6);
+    view.cx = wx - (sx - width / 2) / view.scale;
+    view.cy = wy - (sy - height / 2) / view.scale;
+    draw();
+  }
+
+  /** Zoom about the anchor, which is what the buttons and keys are for. */
+  const zoomBy = (factor: number) => zoomAbout(toScreenX(0), toScreenY(0), factor);
 
   function setHover(p: Placed | null, clientX = 0, clientY = 0) {
     if (p !== hovered) {
@@ -848,19 +946,34 @@ export function startExplorer(host: ExplorerHost): Explorer {
     };
   }
 
-  function setStatus(text: string) {
+  /** `retry` is the artist a "Try again" beside the message would open. */
+  function setStatus(text: string, retry: string | null = null) {
     if (statusLine) statusLine.textContent = text;
+    if (statusBox) statusBox.hidden = !text;
+    if (retryBtn) {
+      retryBtn.hidden = !retry;
+      retryBtn.onclick = retry ? () => {
+        if (system) host.onTravel(retry);
+        else void open(retry);
+      } : null;
+    }
   }
 
   /**
    * One hop. EXP-REQ-13 — exactly one similarity lookup, for exactly the
    * artist being travelled to, and only when it is actually travelled to.
    */
+  /** A hop has been asked for and hasn't arrived or failed yet. */
+  let underway = false;
+
   async function open(name: string) {
-    const token = ++hop;
-    state = travel(state, entryFor(name));
-    renderTrail();
-    const anchorName = currentAnchor(state).name;
+    const token = ++request;
+    underway = true;
+    // The trail only moves once there is somewhere to stand: a hop that
+    // fails leaves the visitor, and the breadcrumb, where they were.
+    const next = travel(state, entryFor(name));
+    const anchorName = currentAnchor(next).name;
+    if (!system) renderTrail();
     setStatus(`Mapping the area around ${anchorName}…`);
 
     let similar: api.SimilarArtist[];
@@ -868,22 +981,28 @@ export function startExplorer(host: ExplorerHost): Explorer {
       similar = await api.similar(anchorName, { urgent: true });
     } catch {
       // §22 — a failed lookup never takes the exploration down with it.
-      if (dead || token !== hop) return;
-      setStatus("Couldn't map the area around this artist. Try another node, or go back.");
+      if (dead || token !== request) return;
+      underway = false;
+      setStatus(`Couldn't map the area around ${anchorName}.`, anchorName);
       announce(`Couldn't map the area around ${anchorName}.`);
+      if (system) host.onFailed(system.anchor.name);
       return;
     }
-    if (dead || token !== hop) return;
+    if (dead || token !== request) return;
+    underway = false;
 
+    state = next;
     const previous = previousAnchor(state);
-    const next = buildSystem({
-      anchor: anchorName,
-      similar,
-      galaxy,
-      explored: state.explored,
-      previous: previous ? previous.name : null,
-    });
-    show(next);
+    hop++;
+    show(
+      buildSystem({
+        anchor: anchorName,
+        similar,
+        galaxy,
+        explored: state.explored,
+        previous: previous ? previous.name : null,
+      }),
+    );
   }
 
   /**
@@ -1068,15 +1187,15 @@ export function startExplorer(host: ExplorerHost): Explorer {
     transitionFrom = performance.now();
     // Recentre on the new System, so travelling can't strand the visitor
     // off the edge of a view they panned earlier.
-    view.cx = 0;
-    view.cy = 0;
-    draw();
-
     renderTrail();
+    recentre(true);
     renderPanel();
+    if (panel) panel.scrollTop = 0;
     setStatus(
       stuck
-        ? "No further strong connections found here. That is a legitimate end of the road — go back, or return to your Galaxy."
+        ? next.neighbours.length || galaxy.has(norm(next.anchor.name))
+          ? "No further strong connections found here. That is a legitimate end of the road — go back, or return to your Galaxy."
+          : `Nobody is listed as close to "${next.anchor.name}". If the name looks off, search for it above.`
         : "",
     );
     announce(
@@ -1264,6 +1383,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
       () => {
         relayoutTimer = 0;
         place(currentNodes());
+        // The panel lists the same styles as the canvas (§21).
+        renderPanel();
       },
     ));
   }
@@ -1314,7 +1435,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
     // That alone is often thin or empty — a tag rarely dominates the
     // anchor's own top-40 (review — "most of the time it doesn't add
     // any new artists"). So cast wider: whatever's already on screen
-    // carrying this tag is itself a seed, and Last.fm's own similarity
+    // carrying this tag is itself a seed, and the similarity
     // data around *those* artists is exactly the same kind of lookup
     // travelling already spends one of per hop (EXP-REQ-13) — just
     // several of them, spent only at the moment of focusing, not
@@ -1350,6 +1471,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
     if (!matches.length) return;
     expansion = matches;
     place(currentNodes());
+    renderPanel();
     void loadEnrichment(hop, matches);
   }
 
@@ -1382,7 +1504,6 @@ export function startExplorer(host: ExplorerHost): Explorer {
    * artists that merely *might* be travelled to next.
    */
   async function loadEnrichment(token: number, nodes: ExploreNode[]) {
-    if (saveData) return;
     await Promise.all(
       nodes.map(async (node) => {
         const key = norm(node.name);
@@ -1395,12 +1516,16 @@ export function startExplorer(host: ExplorerHost): Explorer {
             // whichever transition frame happened to draw this node first,
             // every time a System's artwork was new — exactly the dropped
             // frames review reported ("doesn't happen once it's loaded").
-            if (images.has(key)) return;
+            const done = () => images.has(key);
+            if (saveData || (done() && node.image)) return;
             const url = node.image || (await api.artwork(node.name, { urgent: true }).catch(() => ""));
             if (dead || token !== hop || !url) return;
+            node.image = url;
+            if (node === anchorPlaced?.node) renderPanel();
+            if (done()) return;
             const img = new Image();
             img.referrerPolicy = "no-referrer";
-            img.src = sized(url, node === anchorPlaced?.node ? DETAIL_PX : THUMB_PX);
+            img.src = url;
             try {
               await img.decode();
             } catch {
@@ -1412,8 +1537,9 @@ export function startExplorer(host: ExplorerHost): Explorer {
           })(),
           (async () => {
             if (node.listeners !== undefined) return;
-            const value = await api.listeners(node.name, { urgent: true }).catch(() => 0);
-            if (dead || token !== hop) return;
+            const value = await api.listeners(node.name, { urgent: true }).catch(() => null);
+            // Unknown stays at the starting size rather than the smallest.
+            if (dead || token !== hop || !value) return;
             applyListeners(node, value);
           })(),
           (async () => {
@@ -1458,20 +1584,24 @@ export function startExplorer(host: ExplorerHost): Explorer {
 
   function renderPanel() {
     if (!panel || !system) return;
-    const { anchor, neighbours } = system;
-    panel.replaceChildren();
     panel.hidden = !panelOpen;
+    const from = system;
+    rewriteInPlace(panel, () => writePanel(panel, from));
+  }
+
+  function writePanel(panel: HTMLElement, { anchor }: System) {
+    panel.replaceChildren();
+    // A focused style is the whole System for as long as it is open, here as
+    // on the canvas.
+    const neighbours = currentNodes();
 
     const known = galaxy.get(norm(anchor.name));
     const art = el(
       "div",
       "detail__art" +
-        (known ? "" : " detail__art--frontier") +
-        (known?.image || anchor.image ? "" : " detail__art--empty"),
+        (known ? "" : " detail__art--frontier"),
     );
-    const artUrl = known?.image || anchor.image;
-    if (artUrl) art.style.backgroundImage = `url("${sized(artUrl, DETAIL_PX)}")`;
-    else art.textContent = "♪";
+    showCover(art, known?.image || anchor.image);
 
     const body = el("div", "detail__body");
     const kicker = el(
@@ -1519,8 +1649,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
     }
 
     const link = el("p", "detail__links");
-    const a = el("a", undefined, "Last.fm page ↗");
-    a.href = known ? known.url : lastFmArtistUrl(anchor.name);
+    const a = el("a", undefined, "Find on Spotify ↗");
+    a.href = listenUrl(anchor.name);
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     link.append(a);
@@ -1547,7 +1677,11 @@ export function startExplorer(host: ExplorerHost): Explorer {
       el(
         "p",
         "detail__near-head",
-        stuck ? "No further strong connections found here" : "Around this artist",
+        stuck
+          ? "No further strong connections found here"
+          : focusedTag
+            ? `Around this artist · ${focusedTag}`
+            : "Around this artist",
       ),
     );
 
@@ -1556,7 +1690,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
         el(
           "p",
           "detail__why",
-          "Last.fm has no further strong similarity data for this artist. " +
+          "ListenBrainz has no further strong similarity data for this artist. " +
             "That is a legitimate end of the road — go back a step and take " +
             "another turning.",
         ),
@@ -1623,14 +1757,13 @@ export function startExplorer(host: ExplorerHost): Explorer {
           "p",
           "detail__why",
           "Distance from the centre is similarity to " +
-            `${anchor.name} in Last.fm's listening data — closer means more alike. ` +
-            "Size is how widely known an artist is on Last.fm, never bigger than the centre.",
+            `${anchor.name} in ListenBrainz's listening data — closer means more alike. ` +
+            "Size is how widely known an artist is on ListenBrainz, never bigger than the centre.",
         ),
       );
     }
 
     panel.append(art, body);
-    panel.scrollTop = 0;
   }
 
   const badgeFor = (node: ExploreNode) =>
@@ -1641,24 +1774,81 @@ export function startExplorer(host: ExplorerHost): Explorer {
   backBtn?.addEventListener("click", () => {
     // One step back along the trail, or out of exploration entirely when
     // this is where it started (EXP-REQ-19).
-    if (back(state)) host.onBack();
-    else host.onExit();
+    const before = back(state);
+    host.onBack(before ? currentAnchor(before).name : null);
   }, { signal });
   exitBtn?.addEventListener("click", () => host.onExit(), { signal });
-  infoBtn?.addEventListener("click", () => {
-    panelOpen = !panelOpen;
-    infoBtn.setAttribute("aria-expanded", String(panelOpen));
-    if (panel) panel.hidden = !panelOpen;
-  }, { signal });
+  function openPanel(open: boolean) {
+    panelOpen = open;
+    infoBtn?.setAttribute("aria-expanded", String(open));
+    if (panel) panel.hidden = !open;
+    recentre();
+  }
+  openPanel(false);
+  infoBtn?.addEventListener("click", () => openPanel(!panelOpen), { signal });
+  $<HTMLButtonElement>("explore-zoom-in")?.addEventListener("click", () => zoomBy(1.45), { signal });
+  $<HTMLButtonElement>("explore-zoom-out")?.addEventListener("click", () => zoomBy(1 / 1.45), { signal });
+
+  const search = $<HTMLInputElement>("explore-search");
+  const results = $<HTMLUListElement>("explore-results");
+  const finder = search && results
+    ? wireFinder({
+        input: search,
+        list: results,
+        signal,
+        // What is on screen, then the rest of this Galaxy.
+        local: (query) => {
+          const seen = new Set<string>();
+          return [
+            ...currentNodes(),
+            ...host.artists.map((a) => ({ name: a.name, status: "galaxy" as const })),
+          ]
+            .filter((n) => {
+              const key = norm(n.name);
+              if (seen.has(key) || !fold(n.name).includes(query)) return false;
+              seen.add(key);
+              return true;
+            })
+            .map((n) => suggestion(n.name, n.status === "galaxy"));
+        },
+        remote: async (text) =>
+          (await api.searchArtists(text, 12)).map((name) =>
+            suggestion(name, galaxy.has(norm(name))),
+          ),
+        empty: "No artist by that name.",
+      })
+    : null;
+
+  function suggestion(name: string, known: boolean) {
+    return {
+      name,
+      note: known ? "played" : "new",
+      color: known ? UNCLUSTERED : GREEN,
+      run: () => host.onTravel(name),
+    };
+  }
 
   window.addEventListener("keydown", (e) => {
-    if (
-      e.target instanceof HTMLElement &&
-      (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")
-    ) {
+    if (keyIsTaken(e)) return;
+    if (e.key === "Escape") {
+      // One layer at a time: the open style, the panel, then the way out.
+      if (focusedTag) setFocus(focusedTag);
+      else if (panelOpen) {
+        openPanel(false);
+        infoBtn?.focus();
+      } else host.onExit();
       return;
     }
-    if (e.key === "Escape") host.onExit();
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === "+" || e.key === "=") zoomBy(1.45);
+    else if (e.key === "-" || e.key === "_") zoomBy(1 / 1.45);
+    else if (e.key === "0") {
+      framed = true;
+      recentre();
+    } else if (e.key === "/" && search) {
+      e.preventDefault();
+      search.focus();
+    }
   }, { signal });
 
   const observer = new ResizeObserver(resize);
@@ -1667,12 +1857,22 @@ export function startExplorer(host: ExplorerHost): Explorer {
   if (host.entryFrom) {
     initialAnchorFrom = { x: toWorldX(host.entryFrom.x), y: toWorldY(host.entryFrom.y) };
   }
+  if (host.takeFocus) infoBtn?.focus({ preventScroll: true });
   void open(host.anchor);
 
   return {
     travelTo(name: string) {
       if (dead) return;
-      if (system && norm(system.anchor.name) === norm(name)) return;
+      if (system && norm(system.anchor.name) === norm(name)) {
+        // Already there. Whatever was on its way isn't wanted any more; a
+        // failure that has just been reported stays readable.
+        if (underway) {
+          request++;
+          underway = false;
+          setStatus("");
+        }
+        return;
+      }
       void open(name);
     },
     destroy() {
@@ -1686,6 +1886,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
       clearTimeout(relayoutTimer);
       relayoutTimer = 0;
       images.clear();
+      finder?.clear();
+      setStatus("");
       placed = [];
       anchorPlaced = null;
       if (canvas) canvas.hidden = true;
