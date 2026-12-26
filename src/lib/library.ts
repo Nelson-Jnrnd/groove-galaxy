@@ -114,7 +114,7 @@ export function periodStart(lib: Library, period: Period): number {
 }
 
 /** How many of an artist's tracks are worth trying to recognise them by. */
-const TRACKS_PER_ARTIST = 3;
+const TRACKS_PER_ARTIST = 5;
 
 /** The most played artists of a period, and how many there were in all. */
 export function topArtists(
@@ -159,6 +159,52 @@ export function topTracks(lib: Library): (artist: number) => string[] {
   return (artist) => best[artist];
 }
 const trackCache = new WeakMap<Library, string[][]>();
+
+/** A longer silence than this ends a sitting. */
+const SITTING_S = 30 * 60;
+/** How many plays back still counts as "next to". */
+const REACH = 5;
+/** Fewer times next to each other than this is chance. */
+const LEAST_TOGETHER = 3;
+
+/**
+ * Who the listener plays next to whom: for each of the given artists, the
+ * others by how often they turn up within a few plays of each other, on a
+ * scale of 0 to 1. Taken relative to how much both are played, or everybody
+ * would be closest to the favourite.
+ */
+export function playedTogether(
+  lib: Library,
+  names: string[],
+): (artist: number) => { other: number; score: number }[] {
+  const wanted = new Map(names.map((name, i) => [name, i]));
+  const place = lib.artists.map((name) => wanted.get(name) ?? -1);
+  const plays = new Uint32Array(names.length);
+  const together = names.map(() => new Map<number, number>());
+  let recent: number[] = [];
+  for (let i = 0; i < lib.at.length; i++) {
+    if (i && lib.at[i] - lib.at[i - 1] > SITTING_S) recent = [];
+    const a = place[lib.trackArtist[lib.track[i]]];
+    if (a >= 0) {
+      plays[a]++;
+      for (const b of new Set(recent)) {
+        if (b < 0 || b === a) continue;
+        together[a].set(b, (together[a].get(b) || 0) + 1);
+        together[b].set(a, (together[b].get(a) || 0) + 1);
+      }
+    }
+    recent.push(a);
+    if (recent.length > REACH) recent.shift();
+  }
+  return (a) =>
+    [...together[a]]
+      .filter(([, times]) => times >= LEAST_TOGETHER)
+      .map(([other, times]) => ({
+        other,
+        score: Math.min(1, times / Math.sqrt(plays[a] * plays[other])),
+      }))
+      .sort((x, y) => y.score - x.score || x.other - y.other);
+}
 
 /* ─── keeping it ─────────────────────────────────────────────────────── */
 

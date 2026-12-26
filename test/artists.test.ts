@@ -60,12 +60,13 @@ test("an artist is recognised by who recorded their songs", async (t) => {
   assert.deepEqual(asked[1].body[0].artist_mbids, ["id-Justice"]);
 });
 
-test("a duet doesn't settle who somebody is; the next song does", async (t) => {
+test("a duet doesn't settle who somebody is; another song does", async (t) => {
   const asked = answers(t, ({ url, body }) => {
     if (!url.includes("acr-lookup")) return [];
-    return body[0].recording_name === "A duet"
-      ? [{ index: 0, artist_credit_name: "JAY-Z & Kanye West", artist_mbids: ["jay", "ye"] }]
-      : [{ index: 0, artist_credit_name: "Kanye West", artist_mbids: ["ye"] }];
+    return body.map((q: any, index: number) =>
+      q.recording_name === "A duet"
+        ? { index, artist_credit_name: "Kanye West & JAY-Z", artist_mbids: ["duo", "jay"] }
+        : { index, artist_credit_name: "Kanye West", artist_mbids: ["ye"] });
   });
   await api.identify([{ name: "Kanye West", tracks: ["A duet", "Stronger"] }]);
   await api.similar("Kanye West");
@@ -209,4 +210,38 @@ test("each library keeps its own names", async (t) => {
   assert.equal((await api.similar("Nas"))[0].name, "Ye");
   api.use(one);
   assert.equal((await api.similar("Nas"))[0].name, "Kanye West");
+});
+
+test("one song that leads to a cover band is outvoted", async (t) => {
+  const asked = answers(t, ({ url, body }) =>
+    !url.includes("acr-lookup") ? [] : body.map((q: any, index: number) => ({
+      index,
+      artist_credit_name: "Lady Gaga",
+      artist_mbids: [q.recording_name === "Die With A Smile" ? "covers" : "gaga"],
+    })));
+  await api.identify([
+    { name: "Lady Gaga", tracks: ["Die With A Smile", "Bad Romance", "Poker Face"] },
+  ]);
+  await api.similar("Lady Gaga");
+  assert.deepEqual(asked.at(-1)!.body[0].artist_mbids, ["gaga"]);
+});
+
+test("a title is also asked about without what Spotify adds to it", () => {
+  assert.equal(api.plainTitle("No Promises (feat. Demi Lovato)"), "No Promises");
+  assert.equal(api.plainTitle("DADDY ft. CL of 2NE1"), "DADDY");
+  assert.equal(api.plainTitle("La Jeepeta - Remix"), "La Jeepeta");
+  assert.equal(api.plainTitle("Stay With Me"), "Stay With Me");
+  assert.equal(api.plainTitle("(I Can't Get No) Satisfaction"), "(I Can't Get No) Satisfaction");
+});
+
+test("an artist nobody recognised is met among another one's neighbours", async (t) => {
+  const asked = answers(t, ({ url }) =>
+    url.includes("acr-lookup") ? [] : [near("diaz", "Álvaro Díaz", 9)]);
+  seed([seedOf("Mora", "mora")]);
+  await api.identify([{ name: "Alvaro Diaz", tracks: ["Problemón"] }]);
+  assert.equal(api.met("Alvaro Diaz"), false);
+  assert.deepEqual(await api.similar("Mora"), [{ name: "Álvaro Díaz", match: 1 }]);
+  assert.equal(api.met("Alvaro Diaz"), true);
+  await api.similar("Alvaro Diaz");
+  assert.deepEqual(asked.at(-1)!.body[0].artist_mbids, ["diaz"]);
 });

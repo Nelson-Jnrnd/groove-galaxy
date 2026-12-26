@@ -154,6 +154,7 @@ export const stats = { hits: 0, misses: 0, writes: 0 };
 
 export async function get<T>(kind: Kind, id: string): Promise<T | null> {
   const key = keyOf(kind, id);
+  const asked = generation;
   const entry = await idb<Entry<T>>("readonly", (s) => s.get(key));
   if (!entry || !isFresh(entry)) {
     stats.misses++;
@@ -161,7 +162,7 @@ export async function get<T>(kind: Kind, id: string): Promise<T | null> {
   }
   stats.hits++;
   // Touch in the background; a stale usedAt only costs eviction accuracy.
-  void idb("readwrite", (s) => s.put({ ...entry, usedAt: Date.now() }));
+  if (asked === generation) void idb("readwrite", (s) => s.put({ ...entry, usedAt: Date.now() }));
   return entry.value;
 }
 

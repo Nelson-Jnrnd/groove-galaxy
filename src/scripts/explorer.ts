@@ -57,7 +57,7 @@ import { fitLabels, insideX, shorten, type LabelBox } from "../lib/labels.ts";
 import { periodInfo, type Period } from "../lib/period.ts";
 import { fold, wireFinder } from "./finder.ts";
 import { announce, listenUrl } from "./map.ts";
-import { isNarrow, keyIsTaken, rewriteInPlace } from "./panel.ts";
+import { isNarrow, keyIsTaken, rewriteInPlace, showCover } from "./panel.ts";
 
 /* ─── geometry ───────────────────────────────────────────────────────── */
 
@@ -1599,12 +1599,9 @@ export function startExplorer(host: ExplorerHost): Explorer {
     const art = el(
       "div",
       "detail__art" +
-        (known ? "" : " detail__art--frontier") +
-        (known?.image || anchor.image ? "" : " detail__art--empty"),
+        (known ? "" : " detail__art--frontier"),
     );
-    const artUrl = known?.image || anchor.image;
-    if (artUrl) art.style.backgroundImage = `url("${artUrl}")`;
-    else art.textContent = "♪";
+    showCover(art, known?.image || anchor.image);
 
     const body = el("div", "detail__body");
     const kicker = el(

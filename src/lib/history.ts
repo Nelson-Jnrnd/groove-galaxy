@@ -77,6 +77,16 @@ export function nearestFrame(ids: string[], wanted: string): string | null {
 }
 
 /**
+ * The latest month of a year with enough in it to look at. A history often
+ * stops a few days into a month, which would open on a nearly empty map.
+ */
+export function monthToOpen(lib: Library, year: string, least: number): string {
+  const months = [...historyFrames(lib, "month").values()].filter((f) => f.id.startsWith(year));
+  const lively = months.filter((f) => f.artists.size >= least);
+  return (lively.at(-1) ?? months.at(-1))?.id ?? `${year}-12`;
+}
+
+/**
  * Every frame from the first play to the last, oldest first. A quiet year in
  * the middle is a frame like any other, with nothing in it.
  */

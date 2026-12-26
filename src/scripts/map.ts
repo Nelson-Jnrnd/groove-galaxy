@@ -50,7 +50,7 @@ import { parseView, sameView, toSearch, type ViewState } from "../lib/viewstate.
 import type { Explorer } from "./explorer.ts";
 import { fold, wireFinder } from "./finder.ts";
 import { wireImporter } from "./importer.ts";
-import { isNarrow, keyIsTaken, rewriteInPlace } from "./panel.ts";
+import { isNarrow, keyIsTaken, rewriteInPlace, showCover } from "./panel.ts";
 
 /* ─── Constants ──────────────────────────────────────────────────────── */
 
@@ -2060,15 +2060,8 @@ function boot(
       if (!origin) search.focus();
     });
 
-    const art = el(
-      "div",
-      "detail__art" + (a.image ? "" : " detail__art--empty"),
-    );
-    if (a.image) {
-      art.style.backgroundImage = `url("${a.image}")`;
-    } else {
-      art.textContent = "♪";
-    }
+    const art = el("div", "detail__art");
+    showCover(art, a.image);
 
     const body = el("div", "detail__body");
 
@@ -2133,7 +2126,7 @@ function boot(
     const nearHead = el(
       "p",
       "detail__near-head",
-      a.similar.length ? "Closest on this map" : a.unasked ? "Not looked up" : "Nothing close on this map",
+      a.byHabit ? "You play them next to" : a.similar.length ? "Closest on this map" : a.unasked ? "Not looked up" : "Nothing close on this map",
     );
     body.append(nearHead);
 
@@ -2152,10 +2145,13 @@ function boot(
         fill.style.width = `${Math.round(clamp(s.score, 0.04, 1) * 100)}%`;
         fill.style.background = colorOf(other);
         bar.append(fill);
-        const score = el("span", "near__score", s.score.toFixed(2));
+        // A habit has an order, but no number that would mean anything.
+        const score = el("span", "near__score", a.byHabit ? "" : s.score.toFixed(2));
         btn.setAttribute(
           "aria-label",
-          `${other.name}, similarity ${s.score.toFixed(2)} — show on the map`,
+          a.byHabit
+            ? `${other.name} — show on the map`
+            : `${other.name}, similarity ${s.score.toFixed(2)} — show on the map`,
         );
         btn.append(name, bar, score);
         btn.addEventListener("click", (event) => {
@@ -2173,7 +2169,9 @@ function boot(
         el(
           "p",
           "detail__why",
-          "Similarity comes from what ListenBrainz users play together — it is what pulled these bubbles together.",
+          a.byHabit
+            ? "ListenBrainz doesn't know yet who sounds like this artist, so your own listening decided where the bubble went."
+            : "Similarity comes from what ListenBrainz users play together — it is what pulled these bubbles together.",
         ),
       );
     } else {
@@ -2841,12 +2839,8 @@ function boot(
     close.setAttribute("aria-label", "Close artist details");
     close.addEventListener("click", () => deselect());
 
-    const art = el(
-      "div",
-      "detail__art detail__art--frontier" + (node.image ? "" : " detail__art--empty"),
-    );
-    if (node.image) art.style.backgroundImage = `url("${node.image}")`;
-    else art.textContent = "♪";
+    const art = el("div", "detail__art detail__art--frontier");
+    showCover(art, node.image);
 
     const body = el("div", "detail__body");
     const visited = explored.has(norm(candidate.name));

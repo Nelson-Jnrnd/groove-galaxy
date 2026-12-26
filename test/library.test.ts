@@ -1,7 +1,7 @@
 /** Counting a history: which plays a period covers, and who comes out on top. */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { periodStart, topArtists } from "../src/lib/library.ts";
+import { periodStart, playedTogether, topArtists } from "../src/lib/library.ts";
 import { libraryOf, seconds } from "./plays.ts";
 
 test("periods count back from the last play, not from today", () => {
@@ -29,11 +29,13 @@ test("artists come most played first, with the tracks to know them by", () => {
     ["2024-01-04T00:00:00Z", "Justice", "D.A.N.C.E."],
     ["2024-01-05T00:00:00Z", "Justice", "Stress"],
     ["2024-01-06T00:00:00Z", "Justice", "Phantom"],
+    ["2024-01-07T00:00:00Z", "Justice", "Waters"],
+    ["2024-01-08T00:00:00Z", "Justice", "Canon"],
   ]);
   const { artists } = topArtists(lib, "overall");
   assert.deepEqual(artists.map((a) => a.name), ["Justice", "Air"]);
-  assert.equal(artists[0].plays, 5);
-  assert.equal(artists[0].tracks.length, 3);
+  assert.equal(artists[0].plays, 7);
+  assert.equal(artists[0].tracks.length, 5);
   assert.equal(artists[0].tracks[0], "D.A.N.C.E.");
 });
 
@@ -51,4 +53,15 @@ test("an artist who changed how they write their name is still one artist", () =
     ["2024-01-02T00:00:00Z", "Charli xcx"],
   ]);
   assert.deepEqual(topArtists(lib, "overall").artists.map((a) => a.plays), [2]);
+});
+
+test("artists played in one sitting are next to each other, others aren't", () => {
+  const plays: [string, string][] = [];
+  for (let day = 1; day <= 4; day++) {
+    const at = (time: string) => `2024-01-0${day}T${time}:00Z`;
+    plays.push([at("10:00"), "Anri"], [at("10:04"), "Junko Yagami"], [at("20:00"), "Metallica"]);
+  }
+  const near = playedTogether(libraryOf(plays), ["Anri", "Junko Yagami", "Metallica"]);
+  assert.deepEqual(near(0), [{ other: 1, score: 1 }]);
+  assert.deepEqual(near(2), []);
 });

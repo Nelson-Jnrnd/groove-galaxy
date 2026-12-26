@@ -285,12 +285,24 @@ function remember(name: string, identity: Identity) {
 const LOOKUP_BATCH = 100;
 
 /**
- * Work out who a library's artists are, from one of their tracks.
+ * A title the way it was first released. Spotify adds who else is on it, and
+ * from which edition or series it is; the databases mostly don't.
+ */
+export const plainTitle = (title: string) =>
+  title
+    .replace(/\s*[([](feat|ft|with|from|remix|remaster|live|deluxe)\b[^)\]]*[)\]]/gi, "")
+    .replace(/\s+(feat|ft)\.? .*$/i, "")
+    .replace(/\s+[-–] .*$/, "")
+    .trim() || title;
+
+/**
+ * Work out who a library's artists are, from their songs.
  *
  * A name alone isn't enough (there are a dozen Nirvanas), so the question is
- * "who recorded this track under this name". The best answer credits exactly
- * one artist, under exactly that name; anything less makes the artist's next
- * track worth a try. Artists nobody recognises stay on the map without ties.
+ * "who recorded this song under this name", for a few songs of each. Any
+ * one answer can be a cover band, so the artist most of them agree on wins.
+ * An answer that credits exactly one artist, under exactly that name, counts
+ * for more than a duet.
  *
  * The answer is who couldn't be asked about, for want of a connection.
  */
@@ -309,45 +321,44 @@ export async function identify(list: Known[]): Promise<Set<string>> {
   const order = new Map(list.map((a, i) => [a, i]));
   unknown.sort((a, b) => order.get(a)! - order.get(b)!);
 
-  const best = new Map<Known, Identity & { sure: boolean }>();
+  const questions = unknown.flatMap((artist) => {
+    const titles = new Set(artist.tracks.flatMap((t) => [t, plainTitle(t)]));
+    return [...titles].map((title) => ({ artist, title }));
+  });
+  const votes = new Map<Known, Map<string, Identity & { votes: number }>>();
   const unasked = new Set<Known>();
-  for (let round = 0; round < 3; round++) {
-    const open = unknown.filter((a) => a.tracks[round] && !best.get(a)?.sure);
-    const batches: Known[][] = [];
-    for (let i = 0; i < open.length; i += LOOKUP_BATCH) {
-      batches.push(open.slice(i, i + LOOKUP_BATCH));
-    }
-    let answered = !batches.length;
-    await Promise.all(
-      batches.map(async (batch) => {
-        const answer = await call(
-          `${LABS}/acr-lookup/json`,
-          "normal",
-          batch.map((a) => ({
-            artist_credit_name: a.name,
-            recording_name: a.tracks[round],
-          })),
-        ).then((rows) => {
-          answered = true;
-          return rows;
-        }, () => {
-          for (const artist of batch) unasked.add(artist);
-          return [];
-        });
-        for (const row of rows(answer)) {
-          const artist = batch[Number(row.index)];
-          const found = artist && readIdentity(artist.name, row);
-          if (found && (found.sure || !best.has(artist))) best.set(artist, found);
-        }
-      }),
-    );
-    // Nobody there; asking about the next song won't change that.
-    if (!answered) break;
+  const batches: (typeof questions)[] = [];
+  for (let i = 0; i < questions.length; i += LOOKUP_BATCH) {
+    batches.push(questions.slice(i, i + LOOKUP_BATCH));
   }
+  await Promise.all(
+    batches.map(async (batch) => {
+      const answer = await call(
+        `${LABS}/acr-lookup/json`,
+        "normal",
+        batch.map((q) => ({ artist_credit_name: q.artist.name, recording_name: q.title })),
+      ).catch(() => {
+        for (const { artist } of batch) unasked.add(artist);
+        return [];
+      });
+      for (const row of rows(answer)) {
+        const artist = batch[Number(row.index)]?.artist;
+        const found = artist && readIdentity(artist.name, row);
+        if (!found) continue;
+        if (!votes.has(artist)) votes.set(artist, new Map());
+        const mine = votes.get(artist)!;
+        const same = mine.get(found.id);
+        if (same) same.votes += found.votes;
+        else mine.set(found.id, found);
+      }
+    }),
+  );
+
   const lost = new Set<string>();
   for (const artist of unknown) {
-    const found = best.get(artist);
-    if (found) remember(artist.name, found);
+    const found = [...(votes.get(artist)?.values() ?? [])]
+      .sort((a, b) => b.votes - a.votes)[0];
+    if (found) remember(artist.name, { id: found.id, recording: found.recording });
     // "Nobody by that name" is worth keeping too, but only if it was said.
     if (!found && unasked.has(artist)) lost.add(artist.name);
     else if (era === cache.era()) {
@@ -360,15 +371,30 @@ export async function identify(list: Known[]): Promise<Set<string>> {
   return lost;
 }
 
-function readIdentity(name: string, row: Json): (Identity & { sure: boolean }) | null {
+/** What a song that names the artist alone counts for, next to a duet. */
+const ALONE = 10;
+
+function readIdentity(name: string, row: Json): (Identity & { votes: number }) | null {
   const ids = Array.isArray(row.artist_mbids) ? row.artist_mbids.map(String) : [];
   if (!ids.length) return null;
   const credited = norm(textOf(row.artist_credit_name));
   const wanted = norm(name);
-  const sure = ids.length === 1 && credited === wanted;
   // "Kanye West" on "JAY-Z & Kanye West" is not the first name credited.
   if (ids.length > 1 && !credited.startsWith(wanted)) return null;
-  return { id: ids[0], recording: textOf(row.recording_mbid), sure };
+  const alone = ids.length === 1 && credited === wanted;
+  return { id: ids[0], recording: textOf(row.recording_mbid), votes: alone ? ALONE : 1 };
+}
+
+/**
+ * Whether an artist none of whose songs were recognised has since turned up
+ * among the neighbours of one who was. Being played next to other artists of
+ * the same library says who is meant as well as a song does.
+ */
+export function met(name: string): boolean {
+  const found = identities.get(norm(name));
+  if (!found || ownNames.has(found.id)) return false;
+  ownNames.set(found.id, name);
+  return true;
 }
 
 /** The id behind a name, searching for it only when somebody is waiting. */

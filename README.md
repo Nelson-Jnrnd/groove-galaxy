@@ -107,7 +107,7 @@ it. The smaller "Account data" export, which has the last year, works too.
 - A new file replaces the old one. If it has fewer plays, the page asks.
 - "Delete it" removes the history and everything looked up for it.
 
-What leaves the browser: names of the most played artists with up to three of
+What leaves the browser: names of the most played artists with up to five of
 their songs, to ListenBrainz; requests for their covers, to the Cover Art
 Archive; and what is typed in the search box, to MusicBrainz.
 
@@ -131,13 +131,19 @@ node --experimental-strip-types scripts/build-example.ts
 1. **The artist set** is counted from the history. Every bubble exists at
    once, correctly sized, arranged on an even spiral.
 2. **Who they are.** ListenBrainz knows artists by id. A name alone isn't
-   enough (there are a dozen Nirvanas), so each artist is recognised by one of
-   the listener's own songs, a hundred per request, and by a second or third
-   song when the first is a duet or unknown.
+   enough (there are a dozen Nirvanas), so each artist is recognised by up to
+   five of the listener's own songs, a hundred per request. The artist most of
+   the songs agree on wins, because any one of them can lead to a cover band.
 3. **Similarity** is one request per artist, eight at a time: the artists that
    ListenBrainz users play in the same sittings, as a share of the closest
    one. Asking for several artists at once looks cheaper, but the service then
-   lists each neighbour under only one of them.
+   lists each neighbour under only one of them. The strength of a tie is the
+   average of how both artists see it.
+
+   Real histories hold many artists ListenBrainz can't say anything about: a
+   fifth of the map in one, two thirds in another. Those are tied, more
+   weakly, to the artists the listener plays them next to, and their panel
+   says so.
 4. **Groups** come from Louvain community detection over the finished graph,
    which is what colours the bubbles.
 5. **Genres and covers** follow in the background, fifty artists per request.

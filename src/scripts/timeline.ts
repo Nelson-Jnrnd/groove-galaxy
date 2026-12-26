@@ -14,12 +14,11 @@
  * in 2021 and fills again in 2024 (TP-PRINCIPLE-2, §27).
  */
 import {
-  attachNeighbours,
   EmptyHistoryError,
   enrich,
   gatherSimilarity,
   group,
-  prune,
+  tie,
   type Artist,
   type Cluster,
 } from "../lib/build.ts";
@@ -28,6 +27,7 @@ import {
   frameShort,
   dayLabel,
   historyFrames,
+  monthToOpen,
   nearestFrame,
   resolutionOf,
   type TemporalFrame,
@@ -59,6 +59,8 @@ const TRANSITION_MS = 750;
 const HOLD_MS = 1100;
 /** Months come by the dozen, so each one gets less time. */
 const HOLD_MONTH_MS = 250;
+/** Artists a month needs before the switch to months opens on it. */
+const LEAST_IN_MONTH = 10;
 /** §44 — how far a bubble may be nudged from its reference position. */
 const MAX_OFFSET = 24;
 
@@ -297,16 +299,14 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   const tracksOf = topTracks(library);
   const position = new Map(library.artists.map((name, i) => [name, i]));
   const known = names.map((name) => ({ name, tracks: tracksOf(position.get(name)!) }));
-  const { pairs, unasked } = await gatherSimilarity(known, (done, total) => {
+  const ties = await gatherSimilarity(library, known, (done, total) => {
     if (!gone() && status) {
       status.textContent = `Reading who sounds like whom — ${done} of ${total}`;
     }
   });
   if (gone()) return;
 
-  const edges = prune(artists, pairs);
-  attachNeighbours(artists, pairs);
-  for (const i of unasked) artists[i].unasked = true;
+  const edges = tie(artists, ties);
   const clusters: Cluster[] = group(artists, adjacency(artists.length, edges));
 
   /* ── 3. the map, driven by frames rather than by a simulation ──────── */
@@ -346,7 +346,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   view.setClusters(clusters);
   view.setEdges(edges, artists.length, artists.length);
   host.adopt(view, selected);
-  if (unasked.size) host.onIncomplete(unasked.size, artists.length);
+  if (ties.unasked.size) host.onIncomplete(ties.unasked.size, artists.length);
 
   /** The stable geography every frame is drawn on (§20). */
   let base: Point[] = artists.map((a) => ({ x: a.x, y: a.y }));
@@ -662,7 +662,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     if (unit === "month") host.onFrameRequest(selected.slice(0, 4));
   }, { signal });
   monthsBtn?.addEventListener("click", () => {
-    if (unit === "year") host.onFrameRequest(`${selected}-12`);
+    if (unit === "year") host.onFrameRequest(monthToOpen(library, selected, LEAST_IN_MONTH));
   }, { signal });
 
   function stopPlayback() {

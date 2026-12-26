@@ -7,6 +7,7 @@ import {
   frameLabel,
   frameShort,
   historyFrames,
+  monthToOpen,
   nearestFrame,
   resolutionOf,
 } from "../src/lib/history.ts";
@@ -78,4 +79,13 @@ test("a frame id says which resolution it belongs to", () => {
   assert.equal(resolutionOf("2024-08"), "month");
   assert.equal(frameShort("2024-08"), "Aug 24");
   assert.equal(frameShort("2024"), "2024");
+});
+
+test("switching to months opens the last one with something in it", () => {
+  const lib = libraryOf([
+    ["2026-03-01T00:00:00Z", "A"], ["2026-03-02T00:00:00Z", "B"],
+    ["2026-05-01T00:00:00Z", "A"],
+  ]);
+  assert.equal(monthToOpen(lib, "2026", 2), "2026-03");
+  assert.equal(monthToOpen(lib, "2026", 9), "2026-05");
 });
