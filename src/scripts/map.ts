@@ -8,8 +8,8 @@
  * the artist list is known and visibly organise themselves over the next few
  * seconds as similarity arrives.
  *
- * It also owns which map is on screen. Three things can change that — the
- * account, the rolling period (7D…ALL) and entering or leaving the timeline
+ * It also owns which map is on screen. Three things can change that — whose
+ * listening it is, the rolling period (7D…ALL) and entering or leaving the timeline
  * — and all three are the same operation: work out the view from the URL,
  * tear down whatever is showing, build the new one. The historical machinery
  * itself lives in scripts/timeline.ts and lib/{history,temporal}.ts and is
@@ -19,8 +19,8 @@ import {
   build,
   EmptyHistoryError,
   norm,
-  SELECTION,
   type Artist,
+  type BuildEvents,
   type BuildMeta,
   type Cluster,
 } from "../lib/build.ts";
@@ -33,7 +33,9 @@ import {
   type ExploreOrigin,
   type FrontierCandidate,
 } from "../lib/explore.ts";
-import * as api from "../lib/lastfm.ts";
+import * as api from "../lib/artists.ts";
+import { loadExample } from "../lib/example.ts";
+import { loadMine, type Library, type LibraryId } from "../lib/library.ts";
 import {
   adjacency,
   ForceLayout,
@@ -43,10 +45,11 @@ import {
   type Point,
 } from "../lib/layout.ts";
 import { fitLabels, insideX, shorten, type LabelBox } from "../lib/labels.ts";
-import { PERIODS, periodInfo, type Period } from "../lib/period.ts";
+import { DEFAULT_PERIOD, PERIODS, periodInfo, type Period } from "../lib/period.ts";
 import { parseView, sameView, toSearch, type ViewState } from "../lib/viewstate.ts";
 import type { Explorer } from "./explorer.ts";
 import { fold, wireFinder } from "./finder.ts";
+import { wireImporter } from "./importer.ts";
 import { isNarrow, keyIsTaken, rewriteInPlace } from "./panel.ts";
 
 /* ─── Constants ──────────────────────────────────────────────────────── */
@@ -63,28 +66,11 @@ const LANDMARK_AT = 6;
 /** …and before its artwork is worth drawing rather than a flat disc. */
 const ART_AT = 10;
 /**
- * Artwork comes in two sizes. Every artist's thumbnail is prefetched in the
- * background — all 299 of them are only ~1.8 MB at 64px, which buys an
- * already-illustrated map instead of one that fills in a bubble at a time
- * as you zoom. The 174px version is fetched only once a bubble is big
- * enough on screen that 64px would look soft; prefetching that size for
- * everyone would cost ~11 MB, which is not a reasonable thing to do to
- * someone's phone.
+ * Only covers that can be seen are fetched: they come from the Internet
+ * Archive, which is a library and not a picture service, and a few at a time
+ * is what it does well.
  */
-const THUMB_PX = "64s";
-const DETAIL_PX = "174s";
-/** On-screen radius past which the thumbnail stops being enough. */
-const UPGRADE_AT = 34;
-/**
- * Parallel image requests. Prefetching 299 thumbnails is bound by round
- * trips, not bandwidth — Last.fm's CDN averages ~200ms to first byte, so
- * wall-clock time is essentially (299 / this number) × 200ms. It serves
- * HTTP/2, where extra requests are extra streams on one connection rather
- * than extra connections, so a higher number is close to free. Anyone
- * behind an HTTP/1.1 proxy is capped at six by their browser regardless,
- * and simply queues.
- */
-const MAX_CONCURRENT_IMAGES = 24;
+const MAX_CONCURRENT_IMAGES = 8;
 const FLY_MS = 520;
 /** How long Exploration Mode takes to fade/scale off the stage on the way out. */
 const EXPLORE_LEAVE_MS = 260;
@@ -122,19 +108,11 @@ const plural = (n: number, one: string, many = one + "s") =>
   `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
 /**
- * Last.fm image URLs carry their size in the path (`/i/u/300x300/<hash>.jpg`).
- * Bubbles are small, so ask for a variant rather than the original.
+ * Where to hear an artist. The history came from Spotify, so that is where
+ * the listener has an account.
  */
-function sized(url: string, size: string): string {
-  return url.replace(/\/i\/u\/[^/]+\//, `/i/u/${size}/`);
-}
-
-/**
- * Last.fm's page for an artist we know only by name — which is all we have
- * for anything beyond the Galaxy, since it never came from a scrobble.
- */
-export const lastFmArtistUrl = (name: string) =>
-  `https://www.last.fm/music/${encodeURIComponent(name)}`;
+export const listenUrl = (name: string) =>
+  `https://open.spotify.com/search/${encodeURIComponent(name)}/artists`;
 
 /* ─── Entry point ────────────────────────────────────────────────────── */
 
@@ -155,16 +133,44 @@ export function announce(text: string) {
   if (el) el.textContent = text;
 }
 
-export function start(): void {
+/** What each library is called, on the page and under a saved image. */
+const TITLES: Record<LibraryId, string> = {
+  mine: "Your listening",
+  example: "Example listener",
+};
+
+export async function start(): Promise<void> {
   const stage = $<HTMLDivElement>("stage");
   const canvas = $<HTMLCanvasElement>("canvas");
   const veil = $<HTMLDivElement>("veil");
   const veilText = $<HTMLParagraphElement>("veil-text");
   const veilSub = $<HTMLParagraphElement>("veil-sub");
-  const defaultUser = stage.dataset.defaultUser || "NestorDHCP";
+
+  /** The visitor's own history, once they have imported one. */
+  let mine: Library | null = await loadMine();
+  /** The library the artist lookups currently speak the names of. */
+  let named: Library | null = null;
+  const parse = (search: string) => parseView(search, mine !== null);
+
+  /** The plays behind a view, with the lookups set to its artists' names. */
+  async function libraryOf(id: LibraryId): Promise<Library> {
+    const example = id === "example" || !mine ? await loadExample(stage.dataset.example!) : null;
+    const library = example?.library ?? mine!;
+    if (named !== library) {
+      named = library;
+      api.reset();
+      if (example) api.seed(example.seeds);
+    }
+    return library;
+  }
+
+  /** The address of a view. With no query at all it still has a path. */
+  const address = (state: ViewState) => location.pathname + toSearch(state);
+  const titleOf = (library: LibraryId) =>
+    `${library === "mine" ? "Your listening map" : "Example map"} · Groove Galaxy`;
 
   /** What the URL asks for… */
-  let wanted = parseView(location.search, defaultUser);
+  let wanted = parse(location.search);
   /** …and what is actually on screen, which lags it when a load fails. */
   let showing: ViewState | null = null;
   let current: MapView | null = null;
@@ -200,10 +206,10 @@ export function start(): void {
     const bare = (state: ViewState) => toSearch({ ...state, explore: null });
     const above = provisional;
     provisional = false;
-    if (above && bare(parseView(beneath, defaultUser)) === bare(shown)) {
+    if (above && bare(parse(beneath)) === bare(shown)) {
       history.back();
     } else {
-      history.replaceState(history.state, "", toSearch(shown));
+      history.replaceState(history.state, "", address(shown));
     }
   }
 
@@ -241,17 +247,46 @@ export function start(): void {
     if (scope) scope.textContent = "Nothing to map right now.";
     if (aboutScope) {
       aboutScope.textContent =
-        "Normally: the artists this account has played most on Last.fm, " +
+        "Normally: the most played artists of a listening history, " +
         "sized by play count and placed next to whichever artists the data " +
         "says they are most alike.";
     }
     announce(message);
   }
 
-  const accounts = wireAccountSwitcher(
-    () => wanted.user,
-    (user) => go({ ...wanted, user, mode: "map", frame: null }),
-  );
+  const importer = wireImporter({
+    mine: () => mine,
+    onImported(library) {
+      mine = library;
+      const next: ViewState = {
+        library: "mine",
+        period: DEFAULT_PERIOD,
+        mode: "map",
+        frame: null,
+        explore: null,
+      };
+      // Importing again leaves the address as it was, with a new map behind it.
+      if (showing && sameView(showing, next)) reload(next);
+      else go(next);
+    },
+    onDeleted() {
+      mine = null;
+      const next: ViewState = { ...wanted, library: "example", mode: "map", frame: null, explore: null };
+      if (wanted.library === "mine") {
+        history.replaceState(null, "", address(next));
+        reload(next);
+      } else syncControls(wanted);
+    },
+    onShow: (library) =>
+      go({ ...wanted, library, mode: "map", frame: null, explore: null }),
+  });
+
+  /** Build a view again although its address hasn't changed. */
+  function reload(state: ViewState) {
+    provisional = false;
+    wanted = state;
+    render(state);
+  }
 
   const periods = wirePeriodControl((period) =>
     go({ ...wanted, period, mode: "map", frame: null }),
@@ -270,7 +305,7 @@ export function start(): void {
 
   /**
    * Move to another view. Everything that changes what is on screen — a
-   * period button, an account, entering or leaving the timeline, the back
+   * period button, another library, entering or leaving the timeline, the back
    * button — arrives here, so there is one place where the URL, the controls
    * and the canvas are made to agree (TP-REQ-6/10/12).
    */
@@ -285,11 +320,11 @@ export function start(): void {
       return;
     }
     wanted = next;
-    const url = toSearch(next);
+    const url = address(next);
     if (sameMap && provisional && showing && toSearch(next) === toSearch(showing)) {
       // Back to what is on screen: the entry in between never showed anything.
       withdraw(showing);
-    } else if (replace || provisional || location.search === url) {
+    } else if (replace || provisional || location.pathname + location.search === url) {
       history.replaceState(history.state, "", url);
     }
     // Which System this entry was opened from, so Exploration Mode's own
@@ -318,7 +353,7 @@ export function start(): void {
   window.addEventListener("popstate", () => {
     // TP-REQ-12 — Back and Forward are just another way of asking for a view.
     provisional = false;
-    const next = parseView(location.search, defaultUser);
+    const next = parse(location.search);
     if (showing && sameView(next, showing)) {
       abandonLoad();
       wanted = next;
@@ -334,7 +369,8 @@ export function start(): void {
   });
 
   function syncControls(state: ViewState) {
-    document.title = `${state.user}'s listening map · Groove Galaxy`;
+    document.title = titleOf(state.library);
+    importer.sync(state.library);
     periods.sync(state.period, state.mode === "map");
     if (timelineEnter) {
       timelineEnter.setAttribute(
@@ -351,7 +387,7 @@ export function start(): void {
     const old = current;
     // An artist being read stays open, now with this map's own numbers.
     const reading =
-      showing?.user === state.user ? (old?.selection?.name ?? null) : null;
+      showing?.library === state.library ? (old?.selection?.name ?? null) : null;
     current = view;
     showing = state;
     delete stage.dataset.busy;
@@ -368,7 +404,7 @@ export function start(): void {
 
   /**
    * TP-REQ-19/20 — a period or timeline that refuses to load must not cost
-   * the visitor the map they already had, nor their account.
+   * the visitor the map they already had.
    */
   function failed(
     message: string,
@@ -388,35 +424,23 @@ export function start(): void {
         const same = sameView(state, showing);
         showNotice(message, "Try again", () => (same ? render(wanted) : go(state)));
       }
-      else if (state.user !== showing.user) {
-        showNotice(detail, "Try another name", () => accounts.open(state.user));
-      } else showNotice(detail, "", null);
+      else showNotice(detail, "", null);
       wanted = showing;
       syncControls(showing);
       withdraw(showing);
       return;
     }
     quiet(message, detail);
-    accounts.offerRetry(state.user);
     retryLoad.hidden = !again;
   }
 
   const retryLoad = $<HTMLButtonElement>("veil-again");
   retryLoad.addEventListener("click", () => render(wanted));
 
-  document.getElementById("refresh")?.addEventListener("click", () => {
-    const state = wanted;
-    setCaption("Reading the latest plays…");
-    void api
-      .forgetListening(state.user, SELECTION.limit)
-      // Whatever was opened in the meantime was asked for more recently.
-      .then(() => { if (wanted === state) render(state); });
-  });
-
   function describeView(state: ViewState) {
     return state.mode === "timeline"
-      ? `${state.user}'s timeline`
-      : `${state.user} · ${periodInfo(state.period).label}`;
+      ? `${TITLES[state.library]} · timeline`
+      : `${TITLES[state.library]} · ${periodInfo(state.period).label}`;
   }
 
   function render(state: ViewState) {
@@ -451,11 +475,10 @@ export function start(): void {
       stage.dataset.busy = "true";
       setCaption(`Loading ${describeView(state)}…`);
     } else {
-      veilText.textContent = "Reading the scrobbles…";
+      veilText.textContent = "Drawing the map…";
       veilSub.hidden = true;
       veil.hidden = false;
       retryLoad.hidden = true;
-      accounts.hideRetry();
       stage.dataset.state = "loading";
     }
     announce(`Loading ${describeView(state)}.`);
@@ -466,12 +489,15 @@ export function start(): void {
     }
 
     let built: MapView | null = null;
-    build(state.user, state.period, {
+    const events: BuildEvents = {
       onArtists(artists, meta) {
         if (stale()) return;
+        if (state.library === "example") {
+          meta.description = `An invented listener, to show how this works. ${meta.description}`;
+        }
         built = boot(stage, canvas, veil, artists, meta, {
           playsLabel: (a) =>
-            `${plural(a.plays, "play")} · ${periodInfo(meta.period).suffix}`,
+            `${plural(a.plays, "play")} · ${periodInfo(state.period).suffix}`,
           imageCaption: () => describeView(state),
           // MVP-4 / §15 — any artist on the map is a door outward.
           onExplore: (name) => go({ ...wanted, explore: name }),
@@ -490,11 +516,21 @@ export function start(): void {
       onLabels(clusters) {
         if (!stale()) built?.setClusters(clusters);
       },
-    })
-      .then(() => {
+    };
+    libraryOf(state.library)
+      .then((library) =>
+        stale() ? 0 : build(library, TITLES[state.library], state.period, events),
+      )
+      .then((failed) => {
         if (stale()) return;
-        accounts.remember(state.user);
-        built?.finish();
+        built?.finish(failed);
+        if (failed) {
+          showNotice(
+            `${plural(failed, "artist")} couldn't be looked up, so the map is missing some of its ties.`,
+            "Try again",
+            () => render(wanted),
+          );
+        }
         // A shared exploration link builds the Galaxy first, then opens the
         // System it names on top of it (§17).
         if (state.explore && wanted.explore === state.explore) syncExplore(state);
@@ -511,7 +547,7 @@ export function start(): void {
         if (stale()) return;
         if (built) {
           // This map is already usable; a late failure is not a takeover.
-          built.finish();
+          built.finish(0);
           return;
         }
         report(err, state);
@@ -532,6 +568,8 @@ export function start(): void {
           canvas,
           veil,
           state,
+          library: () => libraryOf(state.library),
+          title: TITLES[state.library],
           stale,
           signal,
           boot: (artists, meta, options) =>
@@ -541,8 +579,7 @@ export function start(): void {
             const shown = { ...state, frame };
             show(view, shown);
             wanted = shown;
-            history.replaceState(null, "", toSearch(shown));
-            accounts.remember(state.user);
+            history.replaceState(null, "", address(shown));
           },
           /**
            * TE-REQ-26 — the year is in the URL so it can be shared, but it
@@ -556,7 +593,7 @@ export function start(): void {
             // While something else loads, the address is already about that.
             if (loading) return;
             wanted = next;
-            history.replaceState(null, "", toSearch(next));
+            history.replaceState(null, "", address(next));
           },
           onFrameRequest: (frame) => {
             if (!stale()) go({ ...wanted, mode: "timeline", frame });
@@ -579,42 +616,17 @@ export function start(): void {
   function report(err: unknown, state: ViewState) {
     if (err instanceof EmptyHistoryError) {
       failed(
-        "Not enough listening history to draw a map yet.",
-        `${state.user} needs a few more scrobbles on the pile before there is a shape to show${
-          state.period === "overall"
-            ? ""
-            : ` in ${periodInfo(state.period).phrase}`
-        }.`,
-        state,
-        { again: false },
-      );
-    } else if (err instanceof api.LastFmError && err.code === api.USER_NOT_FOUND) {
-      failed(
-        "No Last.fm account by that name.",
-        `Last.fm doesn't know a user called "${state.user}".`,
-        state,
-        { again: false },
-      );
-    } else if (err instanceof api.LastFmError && err.code === api.RATE_LIMITED) {
-      // The key is shared and read-only, so a busy spell is somebody else's
-      // map rather than anything this visitor did.
-      failed(
-        "Last.fm is asking us to slow down.",
-        "Too many maps have been built in a short space of time. Waiting a minute and trying again usually clears it.",
-        state,
-      );
-    } else if (err instanceof api.LastFmError && err.code === api.PRO_REQUIRED) {
-      // Nothing a visitor does can change this, so it isn't offered again.
-      failed(
-        "Last.fm is refusing this site's API key.",
-        "Since December 2026 Last.fm only answers keys whose owner has a Pro subscription. No new map can be built until this site's key has one.",
+        "Not enough listening to draw a map yet.",
+        state.period === "overall"
+          ? "This history needs at least three artists played more than once."
+          : `Fewer than three artists were played more than once in ${periodInfo(state.period).phrase} of this history.`,
         state,
         { again: false },
       );
     } else {
       failed(
-        "Couldn't reach Last.fm just now.",
-        "The map is built from live Last.fm data, and the request didn't come back.",
+        "Couldn't load the map just now.",
+        "Part of the page didn't come through. Check the connection and try again.",
         state,
       );
     }
@@ -769,7 +781,7 @@ export function start(): void {
         opening = null;
         explorer = startExplorer({
           stage,
-          user: state.user,
+          title: TITLES[state.library],
           period: state.period,
           origin: originOf(map),
           anchor: state.explore!,
@@ -799,7 +811,7 @@ export function start(): void {
             // The hop's own address goes, so that Back has nothing to trip on.
             const from = (history.state as { from?: string | null } | null)?.from;
             if (from && norm(from) === norm(stillAt)) history.back();
-            else history.replaceState(history.state, "", toSearch(wanted));
+            else history.replaceState(history.state, "", address(wanted));
           },
           onExit: () => go({ ...wanted, explore: null }),
         });
@@ -820,13 +832,13 @@ export function start(): void {
         showNotice("Couldn't open exploration just now.", "", null);
         announce("Couldn't open exploration just now. Still showing the map.");
         wanted = { ...wanted, explore: null };
-        history.replaceState(null, "", toSearch(wanted));
+        history.replaceState(null, "", address(wanted));
       });
   }
 
   // The URL is the source of truth from the very first frame, so a shared
-  // link opens the account, the period and the year it names.
-  history.replaceState(null, "", toSearch(wanted));
+  // link opens the period, the year and the artist it names.
+  history.replaceState(null, "", address(wanted));
   render(wanted);
 }
 
@@ -876,138 +888,6 @@ function wirePeriodControl(choose: (period: Period) => void) {
   };
 }
 
-/* ─── Choosing whose map to draw ─────────────────────────────────────── */
-
-/** Accounts whose maps this browser has already built, newest first. */
-const RECENTS_KEY = "groove-galaxy:recent-accounts";
-const MAX_RECENTS = 6;
-
-function readRecents(): string[] {
-  try {
-    const raw = localStorage.getItem(RECENTS_KEY);
-    const list: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(list)
-      ? list.filter((x): x is string => typeof x === "string")
-      : [];
-  } catch {
-    return []; // storage disabled — the feature simply isn't there
-  }
-}
-
-/**
- * The account switcher.
- *
- * Wired up before the build starts and independent of it, because the case
- * that most needs it is the one where the build failed: a mistyped username
- * must offer a way to fix itself rather than being a dead end.
- *
- * Switching hands the account to the controller rather than reloading the
- * page: the URL still identifies the map — so it can be shared, bookmarked
- * and reached with the back button — but the browser keeps the caches it has
- * already warmed, and TP-REQ-5's "don't make me type my name again" holds
- * for every other control on the page too.
- */
-function wireAccountSwitcher(
-  current: () => string,
-  navigate: (user: string) => void,
-) {
-  const dialog = $<HTMLDialogElement>("account");
-  const form = $<HTMLFormElement>("account-form");
-  const input = $<HTMLInputElement>("account-input");
-  const error = $<HTMLParagraphElement>("account-error");
-  const recentWrap = $<HTMLDivElement>("account-recent");
-  const recentList = $<HTMLUListElement>("account-recent-list");
-  const retry = $<HTMLButtonElement>("veil-retry");
-
-  function show(prefill = "") {
-    error.hidden = true;
-    input.value = prefill;
-    renderRecents();
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else dialog.setAttribute("open", "");
-    input.focus();
-    input.select();
-  }
-
-  function renderRecents() {
-    const others = readRecents().filter(
-      (name) => name.toLowerCase() !== current().toLowerCase(),
-    );
-    recentList.replaceChildren();
-    if (!others.length) {
-      recentWrap.hidden = true;
-      return;
-    }
-    recentWrap.hidden = false;
-    for (const name of others) {
-      const li = document.createElement("li");
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "account__recent-btn";
-      btn.textContent = name;
-      // These are the maps that cost nothing to draw again.
-      btn.title = `Show ${name}'s map — already cached, so it loads instantly`;
-      btn.addEventListener("click", () => go(name));
-      li.append(btn);
-      recentList.append(li);
-    }
-  }
-
-  function go(name: string) {
-    const clean = name.trim();
-    if (!clean) return;
-    if (dialog.open) dialog.close();
-    navigate(clean);
-  }
-
-  $<HTMLButtonElement>("account-open").addEventListener("click", () =>
-    show(current()),
-  );
-  $<HTMLButtonElement>("account-cancel").addEventListener("click", () =>
-    dialog.close(),
-  );
-
-  form.addEventListener("submit", (event) => {
-    event.preventDefault();
-    const name = input.value.trim();
-    // Last.fm usernames are short and have no spaces; catching that here
-    // saves a round trip to be told the obvious.
-    if (!name || /\s/.test(name) || name.length > 30) {
-      error.textContent = "That doesn't look like a Last.fm username.";
-      error.hidden = false;
-      input.focus();
-      return;
-    }
-    go(name);
-  });
-
-  return {
-    hideRetry() {
-      retry.hidden = true;
-    },
-    open: show,
-    /** Offer the switcher from a failed build, prefilled with what failed. */
-    offerRetry(prefill = "") {
-      retry.hidden = false;
-      retry.onclick = () => show(prefill);
-    },
-    /** Only remember an account whose map actually built. */
-    remember(name: string) {
-      try {
-        const next = [
-          name,
-          ...readRecents().filter(
-            (x) => x.toLowerCase() !== name.toLowerCase(),
-          ),
-        ].slice(0, MAX_RECENTS);
-        localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
-      } catch {
-        /* storage disabled; the switcher still works, just without history */
-      }
-    },
-  };
-}
-
 /* ─── The map proper ─────────────────────────────────────────────────── */
 
 /** What `start()` keeps hold of so it can feed the map as data arrives. */
@@ -1015,7 +895,8 @@ export interface MapView {
   setEdges(edges: Edge[], done: number, total: number): void;
   setClusters(clusters: Cluster[]): void;
   refreshArtist(id: number): void;
-  finish(): void;
+  /** The lookups are done; `failed` is how many of them never came back. */
+  finish(failed: number): void;
   /** How many bubbles this map holds. */
   readonly count: number;
   /** Every listener, observer and pending image this map owns, released. */
@@ -1290,9 +1171,9 @@ function boot(
   /** Non-null while the search box is narrowing things down. */
   let matches: Set<number> | null = null;
 
-  /** Best artwork held for an artist so far, and which size it is. */
-  let images = new Map<number, { img: HTMLImageElement; detail: boolean }>();
-  const imageFailed = new Set<string>();
+  /** Covers that have arrived, by artist. */
+  let images = new Map<number, HTMLImageElement>();
+  const imageFailed = new Set<number>();
 
   let dirty = true;
   let rafId = 0;
@@ -1309,24 +1190,16 @@ function boot(
   };
 
   /* ── artwork ─────────────────────────────────────────────────────
-     A self-draining queue. Every completion — success *or* failure —
+     A self-draining queue of the bubbles on screen that are big enough
+     for a cover to be drawn on, filled as they are drawn. Every completion — success *or* failure —
      starts the next job, so one dead image can no longer wedge the whole
      pipeline the way a bare in-flight counter did. Jobs are re-sorted
-     whenever the view moves, so whatever is on screen is fetched first
-     and the background prefetch fills in behind it.                     */
+     whenever the view moves, so what is being looked at comes first.     */
 
-  interface ImageJob {
-    artist: Artist;
-    detail: boolean;
-  }
-
-  let queue: ImageJob[] = [];
-  const queued = new Set<string>();
+  let queue: Artist[] = [];
+  const queued = new Set<number>();
   let activeImages = 0;
   let queueOrderStale = true;
-
-  const jobKey = (id: number, detail: boolean) =>
-    `${id}:${detail ? "d" : "t"}`;
 
   /** Honour a visitor who has asked their browser to save data. */
   const saveData = Boolean(
@@ -1334,16 +1207,11 @@ function boot(
       .connection?.saveData,
   );
 
-  function enqueue(a: Artist, detail: boolean) {
-    if (!a.image) return;
-    // Under Save-Data, only fetch art for a bubble big enough to warrant it.
-    if (saveData && !detail) return;
-    const key = jobKey(a.id, detail);
-    if (queued.has(key) || imageFailed.has(key)) return;
-    const held = images.get(a.id);
-    if (held && (held.detail || !detail)) return; // already have this or better
-    queued.add(key);
-    queue.push({ artist: a, detail });
+  function enqueue(a: Artist) {
+    if (!a.image || queued.has(a.id) || imageFailed.has(a.id) || images.has(a.id)) return;
+    queued.add(a.id);
+    queue.push(a);
+    queueOrderStale = true;
     pumpImages();
   }
 
@@ -1352,25 +1220,30 @@ function boot(
     return Math.hypot(a.x - view.cx, a.y - view.cy);
   }
 
+  /** Whether a cover for this artist would be seen right now. */
+  function wantsArt(a: Artist) {
+    const r = a.r * view.scale;
+    const x = toScreenX(a.x);
+    const y = toScreenY(a.y);
+    return r >= ART_AT && x + r > 0 && x - r < width && y + r > 0 && y - r < height;
+  }
+
   function pumpImages() {
     if (dead) return;
     if (queueOrderStale && queue.length > 1) {
       // Nearest to the middle of the current view first, and within that
       // the bigger bubbles — which is the order a visitor notices them in.
       queue.sort(
-        (j, k) =>
-          offScreenness(j.artist) - offScreenness(k.artist) ||
-          k.artist.r - j.artist.r,
+        (a, b) => offScreenness(a) - offScreenness(b) || b.r - a.r,
       );
       queueOrderStale = false;
     }
 
     while (activeImages < MAX_CONCURRENT_IMAGES && queue.length) {
-      const job = queue.shift()!;
-      const key = jobKey(job.artist.id, job.detail);
-      const held = images.get(job.artist.id);
-      if (held && (held.detail || !job.detail)) {
-        queued.delete(key);
+      const artist = queue.shift()!;
+      // Scrolled past, or closed over, before its turn came.
+      if (!wantsArt(artist)) {
+        queued.delete(artist.id);
         continue;
       }
 
@@ -1378,15 +1251,6 @@ function boot(
       const img = new Image();
       img.decoding = "async";
       img.referrerPolicy = "no-referrer";
-      // Only the on-demand upgrades get a priority hint. The background
-      // prefetch deliberately stays on "auto": marking it "low" lets
-      // Chromium's resource scheduler park those requests indefinitely
-      // while anything else on the page is still pending, which is exactly
-      // the never-finishes-loading behaviour this queue exists to fix.
-      if (job.detail) {
-        (img as HTMLImageElement & { fetchPriority?: string }).fetchPriority =
-          "high";
-      }
 
       let settled = false;
       const done = (ok: boolean) => {
@@ -1394,31 +1258,27 @@ function boot(
         settled = true;
         window.clearTimeout(timer);
         activeImages--;
-        queued.delete(key);
+        queued.delete(artist.id);
         if (ok) {
-          const current = images.get(job.artist.id);
-          // A late thumbnail must never overwrite a detail image.
-          if (!current || (job.detail && !current.detail)) {
-            images.set(job.artist.id, { img, detail: job.detail });
-            draw();
-          }
+          images.set(artist.id, img);
+          draw();
         } else {
-          imageFailed.add(key);
+          imageFailed.add(artist.id);
         }
         pumpImages(); // the point of all this: always keep draining
       };
 
-      // Last.fm's CDN occasionally takes several seconds on a cache miss.
+      // The Archive occasionally takes many seconds to find a cover.
       // Without this, one such request holds a slot indefinitely and the
       // queue drains ten times slower than it should.
       const timer = window.setTimeout(() => {
         img.src = ""; // abandon it
         done(false);
-      }, 15000);
+      }, 25000);
 
       img.onload = () => done(img.naturalWidth > 0);
       img.onerror = () => done(false);
-      img.src = sized(job.artist.image, job.detail ? DETAIL_PX : THUMB_PX);
+      img.src = artist.image;
     }
   }
 
@@ -1503,9 +1363,8 @@ function boot(
       const color = colorOf(a);
       ctx.globalAlpha = alpha;
 
-      if (r >= UPGRADE_AT) enqueue(a, true);
-      const held = images.get(a.id);
-      const img = held && held.img;
+      if (r >= ART_AT && !saveData) enqueue(a);
+      const img = images.get(a.id);
 
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
@@ -1953,20 +1812,14 @@ function boot(
         await Promise.race([img.decode(), late]);
         return img;
       };
-      const covers = new Map<number, { img: HTMLImageElement; detail: boolean }>();
+      const covers = new Map<number, HTMLImageElement>();
       const beyond = new Map<string, HTMLImageElement>();
       await Promise.all([
         ...[...images]
-          .filter(([id]) => {
-            const a = byId.get(id)!;
-            const r = a.r * view.scale;
-            const x = toScreenX(a.x);
-            const y = toScreenY(a.y);
-            return r >= ART_AT && x + r > 0 && x - r < width && y + r > 0 && y - r < height;
-          })
+          .filter(([id]) => wantsArt(byId.get(id)!))
           .map(async ([id, held]) => {
-            const img = await readable(held.img.src).catch(() => null);
-            if (img) covers.set(id, { img, detail: held.detail });
+            const img = await readable(held.src).catch(() => null);
+            if (img) covers.set(id, img);
           }),
         ...frontier.map(async (node) => {
           const key = norm(node.candidate.name);
@@ -1999,7 +1852,7 @@ function boot(
       pen.textBaseline = "middle";
       pen.textAlign = "left";
       pen.fillStyle = "#a8a59b";
-      pen.fillText(options.imageCaption?.() ?? meta.user, 14, height + footer / 2);
+      pen.fillText(options.imageCaption?.() ?? meta.title, 14, height + footer / 2);
       pen.textAlign = "right";
       pen.fillStyle = "#e3b23c";
       pen.fillText("Groove Galaxy", width - 14, height + footer / 2);
@@ -2008,7 +1861,7 @@ function boot(
       if (!blob) throw new Error("no image");
       const link = document.createElement("a");
       link.href = URL.createObjectURL(blob);
-      link.download = `groove-galaxy-${meta.user}.png`;
+      link.download = "groove-galaxy.png";
       link.click();
       window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
       // The map may have had something newer to say in the meantime.
@@ -2181,8 +2034,7 @@ function boot(
       "detail__art" + (a.image ? "" : " detail__art--empty"),
     );
     if (a.image) {
-      art.style.backgroundImage = `url("${sized(a.image, DETAIL_PX)}")`;
-      enqueue(a, true); // the map should sharpen to match the panel
+      art.style.backgroundImage = `url("${a.image}")`;
     } else {
       art.textContent = "♪";
     }
@@ -2229,8 +2081,8 @@ function boot(
     }
 
     const link = el("p", "detail__links");
-    const anchor = el("a", undefined, "Last.fm page ↗");
-    anchor.href = a.url;
+    const anchor = el("a", undefined, "Find on Spotify ↗");
+    anchor.href = listenUrl(a.name);
     anchor.target = "_blank";
     anchor.rel = "noopener noreferrer";
     link.append(anchor);
@@ -2290,7 +2142,7 @@ function boot(
         el(
           "p",
           "detail__why",
-          "Similarity comes from Last.fm's own listening data — it is what pulled these bubbles together.",
+          "Similarity comes from what ListenBrainz users play together — it is what pulled these bubbles together.",
         ),
       );
     } else {
@@ -2370,7 +2222,7 @@ function boot(
    * Group names only exist once clustering has run, and in the timeline both
    * the play counts and who is even here change with the year — so the
    * keyboard route is rewritten rather than written once. An artist the
-   * account wasn't playing in the selected year leaves the route entirely
+   * listener wasn't playing in the selected year leaves the route entirely
    * (TE-REQ-34) rather than sitting in it as a silent zero.
    */
   function rebuildA11yLabels() {
@@ -2397,7 +2249,7 @@ function boot(
   const search = $<HTMLInputElement>("search");
 
   /**
-   * Names on the map first. Past those, any artist Last.fm knows is a place
+   * Names on the map first. Past those, any artist MusicBrainz knows is a place
    * exploration can start from, on a map that offers exploration at all.
    */
   const finder = wireFinder({
@@ -2752,7 +2604,7 @@ function boot(
         };
         // A missing picture is never a failure worth reporting (§22).
         img.onerror = () => {};
-        img.src = sized(url, THUMB_PX);
+        img.src = url;
       }),
     );
   }
@@ -2903,7 +2755,7 @@ function boot(
    * §12 — what an artist beyond the Galaxy gets to say about itself.
    *
    * Never a play count, and never "0 plays": this map does not know what
-   * this account has listened to outside its own top artists, so the only
+   * the listener has played outside their own top artists, so the only
    * honest claim is the one about similarity.
    */
   function renderFrontierDetail(node: FrontierNode) {
@@ -2922,7 +2774,7 @@ function boot(
       "div",
       "detail__art detail__art--frontier" + (node.image ? "" : " detail__art--empty"),
     );
-    if (node.image) art.style.backgroundImage = `url("${sized(node.image, DETAIL_PX)}")`;
+    if (node.image) art.style.backgroundImage = `url("${node.image}")`;
     else art.textContent = "♪";
 
     const body = el("div", "detail__body");
@@ -2948,8 +2800,8 @@ function boot(
     );
 
     const link = el("p", "detail__links");
-    const anchor = el("a", undefined, "Last.fm page ↗");
-    anchor.href = lastFmArtistUrl(candidate.name);
+    const anchor = el("a", undefined, "Find on Spotify ↗");
+    anchor.href = listenUrl(candidate.name);
     anchor.target = "_blank";
     anchor.rel = "noopener noreferrer";
     link.append(anchor);
@@ -2996,7 +2848,7 @@ function boot(
         "p",
         "detail__why",
         "This artist is not on your map. It is here because the artists " +
-          "above it — which are — point at it in Last.fm's similarity data.",
+          "above it — which are — point at it in ListenBrainz's similarity data.",
       ),
     );
 
@@ -3014,20 +2866,6 @@ function boot(
   const captionState = $<HTMLSpanElement>("caption-asof");
   captionScope.textContent = meta.description;
   $<HTMLElement>("about-scope").textContent = meta.description;
-  $<HTMLElement>("about-fresh").textContent =
-    "It is built from Last.fm when you open the page. Nothing is " +
-    "precomputed and there is no server in between — your browser does the " +
-    "fetching and the layout. What it has already looked up is kept in this " +
-    "browser, so coming back is close to instant. Play counts are kept for " +
-    "up to six hours; Refresh, under the map, reads them again right away.";
-
-  const profile = $<HTMLAnchorElement>("about-profile");
-  profile.href = meta.profileUrl;
-  profile.textContent = `${meta.user} on Last.fm ↗`;
-
-  // A shared link should say whose map it opens.
-  document.title = `${meta.user}'s listening map · Groove Galaxy`;
-
   /** The live status line: what the map is still waiting for. */
   function setStatus(text: string) {
     status = text;
@@ -3035,7 +2873,7 @@ function boot(
     if (!stage.dataset.busy) captionState.textContent = text;
   }
   let status = "";
-  status = `Reading ${meta.user}'s listening history…`;
+  status = "Looking up the artists…";
   captionState.textContent = status;
 
   const aboutToggle = $<HTMLButtonElement>("about-toggle");
@@ -3143,16 +2981,15 @@ function boot(
     },
 
     refreshArtist(id) {
-      const a = byId.get(id);
-      if (a && a.image) enqueue(a, false);
       if (selected && selected.id === id) renderDetail(selected);
       draw();
     },
 
-    finish() {
+    finish(failed) {
       const cached = cache.summary();
       setStatus(
-        `Live from Last.fm · ${artists.length} artists` +
+        plural(artists.length, "artist") +
+          (failed ? ` · ${failed} not looked up` : "") +
           (cached ? ` · ${cached}` : ""),
       );
       nudge();

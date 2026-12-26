@@ -1,0 +1,220 @@
+/**
+ * A listening history, held in the browser.
+ *
+ * Every play is two numbers: when it ended and which track it was. Kept as
+ * columns rather than as objects, because fifteen years of listening is a
+ * few hundred thousand of them and all of it is read on every map.
+ */
+import type { Period } from "./period.ts";
+
+export interface Library {
+  artists: string[];
+  /** Track titles, and which artist (by index) each one belongs to. */
+  tracks: string[];
+  trackArtist: Uint32Array;
+  /** When each play ended, unix seconds, oldest first… */
+  at: Uint32Array;
+  /** …and what it was, as an index into `tracks`. */
+  track: Uint32Array;
+}
+
+/** Which history the page is drawing: the visitor's own, or the example. */
+export type LibraryId = "mine" | "example";
+
+export interface TopArtist {
+  name: string;
+  plays: number;
+  /** Their most played tracks, which is how the artist is told apart from others of that name. */
+  tracks: string[];
+}
+
+export interface Play {
+  at: number;
+  artist: string;
+  track: string;
+}
+
+/** Collects plays in any order and packs them into a library. */
+export class LibraryBuilder {
+  private readonly artistIds = new Map<string, number>();
+  private readonly trackIds = new Map<string, number>();
+  private readonly tracks: string[] = [];
+  private readonly owners: number[] = [];
+  private readonly at: number[] = [];
+  private readonly track: number[] = [];
+
+  get size() {
+    return this.at.length;
+  }
+
+  add({ at, artist, track }: Play) {
+    let a = this.artistIds.get(artist);
+    if (a === undefined) this.artistIds.set(artist, (a = this.artistIds.size));
+    const key = `${a}\n${track}`;
+    let t = this.trackIds.get(key);
+    if (t === undefined) {
+      this.trackIds.set(key, (t = this.tracks.length));
+      this.tracks.push(track);
+      this.owners.push(a);
+    }
+    this.at.push(at);
+    this.track.push(t);
+  }
+
+  build(): Library {
+    const order = Uint32Array.from(this.at.keys()).sort(
+      (i, j) => this.at[i] - this.at[j],
+    );
+    return {
+      artists: [...this.artistIds.keys()],
+      tracks: this.tracks,
+      trackArtist: Uint32Array.from(this.owners),
+      at: Uint32Array.from(order, (i) => this.at[i]),
+      track: Uint32Array.from(order, (i) => this.track[i]),
+    };
+  }
+}
+
+export const firstPlay = (lib: Library) => lib.at[0] ?? 0;
+export const lastPlay = (lib: Library) => lib.at[lib.at.length - 1] ?? 0;
+
+const DAYS: Partial<Record<Period, number>> = { "7day": 7 };
+const MONTHS: Partial<Record<Period, number>> = {
+  "1month": 1,
+  "3month": 3,
+  "6month": 6,
+  "12month": 12,
+};
+
+/**
+ * Where a period starts, in unix seconds.
+ *
+ * Counted back from the last play in the file rather than from today: a file
+ * takes weeks to arrive and is then kept for months, and "the last 7 days"
+ * would otherwise be empty by the time anybody looked.
+ */
+export function periodStart(lib: Library, period: Period): number {
+  const end = lastPlay(lib);
+  const days = DAYS[period];
+  if (days) return end - days * 24 * 3600;
+  const months = MONTHS[period];
+  if (!months) return 0;
+  const date = new Date(end * 1000);
+  const day = date.getUTCDate();
+  date.setUTCDate(1);
+  date.setUTCMonth(date.getUTCMonth() - months);
+  // 31 March minus a month is the last day of February, not 3 March.
+  const longest = new Date(
+    Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  date.setUTCDate(Math.min(day, longest));
+  return Math.floor(date.getTime() / 1000);
+}
+
+/** How many of an artist's tracks are worth trying to recognise them by. */
+const TRACKS_PER_ARTIST = 3;
+
+/** The most played artists of a period, and how many there were in all. */
+export function topArtists(
+  lib: Library,
+  period: Period,
+): { artists: TopArtist[]; total: number } {
+  const from = periodStart(lib, period);
+  const plays = new Uint32Array(lib.artists.length);
+  for (let i = lib.at.length - 1; i >= 0 && lib.at[i] > from; i--) {
+    plays[lib.trackArtist[lib.track[i]]]++;
+  }
+  const ids = [...plays.keys()].filter((a) => plays[a] > 0);
+  ids.sort((a, b) => plays[b] - plays[a] || a - b);
+  const tracks = topTracks(lib);
+  return {
+    total: ids.length,
+    artists: ids.map((a) => ({
+      name: lib.artists[a],
+      plays: plays[a],
+      tracks: tracks(a),
+    })),
+  };
+}
+
+/**
+ * Each artist's most played tracks, over the whole history whatever the
+ * period: they are only used to recognise the artist, and that shouldn't
+ * depend on what was played this week.
+ */
+export function topTracks(lib: Library): (artist: number) => string[] {
+  let best = trackCache.get(lib);
+  if (!best) {
+    const count = new Uint32Array(lib.tracks.length);
+    for (const t of lib.track) count[t]++;
+    best = lib.artists.map(() => []);
+    for (const t of [...count.keys()].sort((a, b) => count[b] - count[a])) {
+      const mine = best[lib.trackArtist[t]];
+      if (mine.length < TRACKS_PER_ARTIST) mine.push(lib.tracks[t]);
+    }
+    trackCache.set(lib, best);
+  }
+  return (artist) => best[artist];
+}
+const trackCache = new WeakMap<Library, string[][]>();
+
+/* ─── keeping it ─────────────────────────────────────────────────────── */
+
+/*
+ * A database of its own, not a corner of the lookup cache: that one is
+ * emptied whenever its shape changes, and this is the one thing here that
+ * can't be fetched again.
+ */
+const DB_NAME = "groove-galaxy-library";
+const STORE = "library";
+const KEY = "mine";
+
+function transact<T>(
+  mode: IDBTransactionMode,
+  run: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const opening = indexedDB.open(DB_NAME, 1);
+    opening.onupgradeneeded = () => opening.result.createObjectStore(STORE);
+    opening.onerror = () => reject(opening.error);
+    opening.onsuccess = () => {
+      const db = opening.result;
+      const tx = db.transaction(STORE, mode);
+      const request = run(tx.objectStore(STORE));
+      // Only once the transaction is through is the write really kept.
+      tx.oncomplete = () => {
+        db.close();
+        resolve(request.result);
+      };
+      tx.onabort = tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    };
+  });
+}
+
+/** The visitor's own history, or null when there is none in this browser. */
+export async function loadMine(): Promise<Library | null> {
+  try {
+    return ((await transact("readonly", (s) => s.get(KEY))) as Library) ?? null;
+  } catch {
+    return null; // storage is off, so nothing can have been kept
+  }
+}
+
+/** Whether it could be kept. Without storage it lasts as long as the page. */
+export async function saveMine(lib: Library): Promise<boolean> {
+  try {
+    await transact("readwrite", (s) => s.put(lib, KEY));
+    // Ask the browser not to clear it when the disk gets full.
+    void navigator.storage?.persist?.().catch(() => false);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function deleteMine(): Promise<void> {
+  await transact("readwrite", (s) => s.delete(KEY));
+}

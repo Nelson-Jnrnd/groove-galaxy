@@ -10,7 +10,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Artist } from "../src/lib/build.ts";
-import type { SimilarArtist } from "../src/lib/lastfm.ts";
+import type { SimilarArtist } from "../src/lib/artists.ts";
 import {
   aggregateFrontier,
   allocateTagArcs,
@@ -39,7 +39,6 @@ function artist(name: string, extra: Partial<Artist> = {}): Artist {
     id: nextId++,
     name,
     plays: 100,
-    url: `https://www.last.fm/music/${name}`,
     image: "",
     tags: [],
     r: 20,

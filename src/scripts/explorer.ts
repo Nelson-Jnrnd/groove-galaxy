@@ -4,7 +4,7 @@
  * The Galaxy stays exactly where it was, underneath this: same artists,
  * same coordinates, same focused region. What this module draws is a
  * different *level* of navigation — one artist at the centre, the artists
- * Last.fm says are closest to it arranged around them, and a trail showing
+ * ListenBrainz says are closest to it arranged around them, and a trail showing
  * how the visitor got there (EXP-PRINCIPLE-1, §14).
  *
  * Three rules shape almost everything here:
@@ -18,7 +18,7 @@
  *      else — and never claims a cluster it was never clustered into (§7);
  *   3. nothing is fetched until it is travelled to. One hop outward is one
  *      similarity lookup, which is what lets this go on indefinitely
- *      without downloading the whole of Last.fm (EXP-PRINCIPLE-3,
+ *      without downloading the whole of ListenBrainz (EXP-PRINCIPLE-3,
  *      EXP-REQ-13/24).
  *
  * Clicking a style's own label focuses it: its wedge claims half the
@@ -26,7 +26,7 @@
  * of that style from two sources — the anchor's own matches that were
  * ranked but cut for space (`System.overflow`), then, since a tag rarely
  * dominates that list on its own, a second-degree cast through whatever
- * is already on screen in that style, asking Last.fm what *they* are
+ * is already on screen in that style, asking what *they* are
  * close to (EXP-REQ-9a). The anchor itself never moves; only the shape of
  * the circle around it does.
  */
@@ -52,11 +52,11 @@ import {
   type TagArc,
   type TrailEntry,
 } from "../lib/explore.ts";
-import * as api from "../lib/lastfm.ts";
+import * as api from "../lib/artists.ts";
 import { fitLabels, insideX, shorten, type LabelBox } from "../lib/labels.ts";
 import { periodInfo, type Period } from "../lib/period.ts";
 import { fold, wireFinder } from "./finder.ts";
-import { announce, lastFmArtistUrl } from "./map.ts";
+import { announce, listenUrl } from "./map.ts";
 import { isNarrow, keyIsTaken, rewriteInPlace } from "./panel.ts";
 
 /* ─── geometry ───────────────────────────────────────────────────────── */
@@ -85,8 +85,8 @@ const NODE_R_MAX = 50;
  */
 const MIN_SCREEN_R = 6;
 /** Listener counts span orders of magnitude, so size follows their log. */
-const LISTENERS_LOG_MIN = 3; // ~1,000 listeners
-const LISTENERS_LOG_MAX = 6.3; // ~2,000,000 listeners
+const LISTENERS_LOG_MIN = 2.5; // ~300 listeners
+const LISTENERS_LOG_MAX = 5.5; // ~300,000 listeners
 const TRANSITION_MS = 520;
 /**
  * Per-node enrichment (artwork, listener counts, tags) arrives one network
@@ -115,8 +115,6 @@ const WEDGE_GAP = 0.05;
  * in"), so this is well past a normal System's own neighbour cap.
  */
 const FOCUS_LIMIT = 40;
-const THUMB_PX = "64s";
-const DETAIL_PX = "174s";
 const UNCLUSTERED = "#6d6a62";
 /** The one colour "new to you" gets — a border and a small top-right badge. */
 const GREEN = "#5fa877";
@@ -311,10 +309,6 @@ function sizeForListeners(n: number): number {
   return NODE_R_MIN + (NODE_R_MAX - NODE_R_MIN) * t;
 }
 
-function sized(url: string, size: string): string {
-  return url.replace(/\/i\/u\/[^/]+\//, `/i/u/${size}/`);
-}
-
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   className?: string,
@@ -330,7 +324,8 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 export interface ExplorerHost {
   stage: HTMLDivElement;
-  user: string;
+  /** Whose Galaxy this started from. */
+  title: string;
   period: Period;
   /** Where this exploration began — what `Return to Galaxy` goes back to. */
   origin: ExploreOrigin;
@@ -460,14 +455,13 @@ export function startExplorer(host: ExplorerHost): Explorer {
 
   const images = new Map<string, HTMLImageElement>();
   /** Whose picture is held at the size the middle of the view needs. */
-  const detailed = new Set<string>();
 
   if (shell) shell.hidden = false;
   if (canvas) canvas.hidden = false;
   if (periodLine) {
     // §18 — which Galaxy "beyond your Galaxy" is measured against stays on
     // screen, because a 7-day Galaxy and an all-time one disagree about it.
-    periodLine.textContent = `${host.user} · ${periodInfo(host.period).label}`;
+    periodLine.textContent = `${host.title} · ${periodInfo(host.period).label}`;
   }
 
   const ctx = canvas ? canvas.getContext("2d", { alpha: false }) : null;
@@ -705,7 +699,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
     const sy = toScreenY(pos.y);
     const emphasised = isAnchor || p === hovered || p === highlighted;
     // §7 / §21 — only two categories now (review): grey for an artist this
-    // account has already played, green — a border and a small top-right
+    // listener has already played, green — a border and a small top-right
     // badge, never colour alone — for anything new.
     const known = p.node.status === "galaxy";
     const colour = known ? UNCLUSTERED : GREEN;
@@ -1202,7 +1196,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       stuck
         ? next.neighbours.length || galaxy.has(norm(next.anchor.name))
           ? "No further strong connections found here. That is a legitimate end of the road — go back, or return to your Galaxy."
-          : `Last.fm lists nobody close to "${next.anchor.name}". If the name looks off, search for it above.`
+          : `Nobody is listed as close to "${next.anchor.name}". If the name looks off, search for it above.`
         : "",
     );
     announce(
@@ -1442,7 +1436,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
     // That alone is often thin or empty — a tag rarely dominates the
     // anchor's own top-40 (review — "most of the time it doesn't add
     // any new artists"). So cast wider: whatever's already on screen
-    // carrying this tag is itself a seed, and Last.fm's own similarity
+    // carrying this tag is itself a seed, and the similarity
     // data around *those* artists is exactly the same kind of lookup
     // travelling already spends one of per hop (EXP-REQ-13) — just
     // several of them, spent only at the moment of focusing, not
@@ -1523,17 +1517,16 @@ export function startExplorer(host: ExplorerHost): Explorer {
             // whichever transition frame happened to draw this node first,
             // every time a System's artwork was new — exactly the dropped
             // frames review reported ("doesn't happen once it's loaded").
-            const large = node === anchorPlaced?.node;
-            const done = () => images.has(key) && (!large || detailed.has(key));
+            const done = () => images.has(key);
             if (saveData || (done() && node.image)) return;
             const url = node.image || (await api.artwork(node.name, { urgent: true }).catch(() => ""));
             if (dead || token !== hop || !url) return;
             node.image = url;
-            if (large) renderPanel();
+            if (node === anchorPlaced?.node) renderPanel();
             if (done()) return;
             const img = new Image();
             img.referrerPolicy = "no-referrer";
-            img.src = sized(url, large ? DETAIL_PX : THUMB_PX);
+            img.src = url;
             try {
               await img.decode();
             } catch {
@@ -1541,7 +1534,6 @@ export function startExplorer(host: ExplorerHost): Explorer {
             }
             if (dead || token !== hop || !img.naturalWidth) return;
             images.set(key, img);
-            if (large) detailed.add(key);
             draw();
           })(),
           (async () => {
@@ -1612,7 +1604,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
         (known?.image || anchor.image ? "" : " detail__art--empty"),
     );
     const artUrl = known?.image || anchor.image;
-    if (artUrl) art.style.backgroundImage = `url("${sized(artUrl, DETAIL_PX)}")`;
+    if (artUrl) art.style.backgroundImage = `url("${artUrl}")`;
     else art.textContent = "♪";
 
     const body = el("div", "detail__body");
@@ -1661,8 +1653,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
     }
 
     const link = el("p", "detail__links");
-    const a = el("a", undefined, "Last.fm page ↗");
-    a.href = known ? known.url : lastFmArtistUrl(anchor.name);
+    const a = el("a", undefined, "Find on Spotify ↗");
+    a.href = listenUrl(anchor.name);
     a.target = "_blank";
     a.rel = "noopener noreferrer";
     link.append(a);
@@ -1702,7 +1694,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
         el(
           "p",
           "detail__why",
-          "Last.fm has no further strong similarity data for this artist. " +
+          "ListenBrainz has no further strong similarity data for this artist. " +
             "That is a legitimate end of the road — go back a step and take " +
             "another turning.",
         ),
@@ -1769,8 +1761,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
           "p",
           "detail__why",
           "Distance from the centre is similarity to " +
-            `${anchor.name} in Last.fm's listening data — closer means more alike. ` +
-            "Size is how widely known an artist is on Last.fm, never bigger than the centre.",
+            `${anchor.name} in ListenBrainz's listening data — closer means more alike. ` +
+            "Size is how widely known an artist is on ListenBrainz, never bigger than the centre.",
         ),
       );
     }

@@ -1,12 +1,12 @@
 /**
  * Exploration — the space beyond the map.
  *
- * The Galaxy is the mapped territory: one bubble per artist this account has
+ * The Galaxy is the mapped territory: one bubble per artist the listener has
  * actually played. Similarity data reaches further than that, and this
  * module is the part that reasons about the difference between the two.
  *
  * Everything here is pure. It takes an already-built Galaxy plus whatever
- * Last.fm similarity lists have been handed to it, and answers three
+ * similarity lists have been handed to it, and answers three
  * questions:
  *
  *   1. which artists sit immediately outside a region of the Galaxy, and
@@ -20,12 +20,12 @@
  *
  * The domain distinction is deliberate and load-bearing (§23): a Frontier
  * artist is *not* an `Artist`. It has no play count, no radius and no
- * cluster, because this account may never have played it and it never went
+ * cluster, because the listener may never have played it and it never went
  * through the Galaxy's clustering. Pretending otherwise would let
  * "0 plays" — a thing this app cannot know — onto the screen.
  */
 import { norm, type Artist } from "./build.ts";
-import type { SimilarArtist } from "./lastfm.ts";
+import type { SimilarArtist } from "./artists.ts";
 
 /* ─── the model ──────────────────────────────────────────────────────── */
 
@@ -111,7 +111,7 @@ export const SYSTEM_FRONTIER_RESERVE = 5;
  *
  * "In the Galaxy" means "in the artist set currently on screen" — which
  * depends on the period the exploration was opened from (§18). It is not a
- * claim about what the account has never listened to.
+ * claim about what somebody has never listened to.
  */
 export function galaxyIndex(artists: Artist[]): Map<string, Artist> {
   const index = new Map<string, Artist>();
@@ -141,8 +141,7 @@ export function isFrontier(name: string, galaxy: Map<string, Artist>): boolean {
  *
  * Artists already anywhere in the Galaxy are dropped: they are territory,
  * not frontier. Names are merged case- and accent-insensitively, and one
- * member linking to the same name twice (Last.fm's autocorrect can do this)
- * counts once, at its strongest.
+ * member linking to the same name twice counts once, at its strongest.
  */
 export function aggregateFrontier(
   members: Artist[],

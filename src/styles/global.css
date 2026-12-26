@@ -844,7 +844,7 @@ p { margin: 0; }
   .stage:has(.detail:not([hidden])) .legend { display: none; }
 }
 
-/* ---------- "try another account", inside the quiet states ---------- */
+/* ---------- "try again", inside the quiet states ---------- */
 .veil__retry {
   appearance: none;
   -webkit-appearance: none;
@@ -862,115 +862,132 @@ p { margin: 0; }
 }
 .veil__retry:hover { border-color: var(--green-soft); color: var(--green); }
 
-/* ---------- account dialog ---------- */
-.account {
-  width: min(24rem, calc(100vw - 2rem));
+/* ---------- bringing in a history ---------- */
+.caption__go {
+  padding: 0.4rem 0.8rem;
+  color: var(--bg);
+  background: var(--gold);
+  border-radius: 8px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.caption__go:hover { color: var(--bg); background: var(--gold-soft); }
+
+.import {
+  width: min(33rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
   padding: 0;
+  overflow-y: auto;
   color: var(--text);
   background: var(--bg-soft);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
 }
-.account::backdrop {
+.import::backdrop {
   background: rgba(10, 10, 9, 0.72);
   backdrop-filter: blur(3px);
 }
-.account__form { padding: 1.25rem; display: grid; gap: 0.65rem; }
-.account__h {
+.import__inner { position: relative; padding: 1.4rem; display: grid; gap: 1.1rem; }
+.import__h {
   margin: 0;
-  font-size: 1.05rem;
+  padding-right: 2.2rem;
+  font-size: 1.15rem;
   font-weight: 600;
   letter-spacing: -0.005em;
 }
-.account__note {
-  font-size: 0.82rem;
+.import__close {
+  position: absolute;
+  top: 0.6rem;
+  right: 0.6rem;
+  width: 2.6rem;
+  height: 2.6rem;
+  color: var(--text-dim);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font-size: 1rem;
+}
+.import__close:hover { color: var(--text); }
+.import__steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.import__steps > li { counter-increment: step; position: relative; padding-left: 2.1rem; }
+.import__steps > li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1.4rem;
+  height: 1.4rem;
+  display: grid;
+  place-items: center;
+  color: var(--gold);
+  border: 1px solid var(--gold-soft);
+  border-radius: 50%;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+}
+.import__steps h3 { margin: 0 0 0.2rem; font-size: 0.93rem; font-weight: 600; }
+.import__steps p,
+.import__own { font-size: 0.87rem; line-height: 1.55; color: var(--text-dim); }
+.import__steps strong { color: var(--text); font-weight: 600; }
+.import__drop {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  margin-top: 0.45rem;
+  padding: 1.1rem;
+  text-align: center;
+  cursor: pointer;
+  border: 1px dashed var(--border-strong);
+  border-radius: 10px;
+}
+.import__drop:hover,
+.import__drop.is-over { border-color: var(--gold); background: rgba(227, 178, 60, 0.06); }
+.import__drop:focus-within { outline: 2px solid var(--green); outline-offset: 2px; }
+.import__drop:has(:disabled) { opacity: 0.5; cursor: progress; }
+.import__pick {
+  padding: 0.55rem 1rem;
+  color: var(--bg);
+  background: var(--gold);
+  border-radius: 8px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+.import__hint { font-size: 0.8rem; color: var(--text-faint); }
+.import__steps .import__status,
+.import__steps .import__error { margin-top: 0.6rem; }
+.import__steps .import__error { color: var(--gold); }
+.import__note {
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  font-size: 0.8rem;
   line-height: 1.55;
   color: var(--text-faint);
 }
-.account__input {
-  width: 100%;
-  appearance: none;
-  -webkit-appearance: none;
-  font-family: var(--sans);
-  font-size: 0.95rem;
-  color: var(--text);
-  background: var(--bg);
-  border: 1px solid var(--border-strong);
-  border-radius: 8px;
-  padding: 0.55rem 0.75rem;
-}
-.account__input::placeholder { color: var(--text-faint); }
-.account__input:focus { border-color: var(--green-soft); outline: none; }
-.account__input:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
-.account__error {
-  font-family: var(--mono);
-  font-size: 0.74rem;
-  color: var(--gold);
-}
-
-.account__recent { margin-top: 0.15rem; }
-.account__recent-head {
-  font-family: var(--mono);
-  font-size: 0.66rem;
-  letter-spacing: 0.11em;
-  text-transform: uppercase;
-  color: var(--green);
-  margin-bottom: 0.4rem;
-}
-.account__recent-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.35rem;
-}
-.account__recent-btn {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  padding: 0.25rem 0.6rem;
-  color: var(--text-dim);
-  background: none;
+.import__own {
+  padding: 0.8rem 0.9rem;
   border: 1px solid var(--border);
-  border-radius: 999px;
-  font-family: var(--sans);
-  font-size: 0.8rem;
+  border-radius: 10px;
 }
-.account__recent-btn:hover {
+.import__own-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.import__btn {
+  padding: 0.5rem 0.85rem;
   color: var(--text);
-  border-color: var(--border-strong);
-  background: rgba(236, 233, 225, 0.05);
-}
-
-.account__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem;
-  margin-top: 0.35rem;
-}
-.account__btn {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  padding: 0.5rem 0.9rem;
-  color: var(--text-dim);
   background: none;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  font-family: var(--sans);
-  font-size: 0.87rem;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.83rem;
 }
-.account__btn:hover { color: var(--text); }
-.account__btn--go {
-  color: var(--bg);
-  background: var(--gold);
-  border-color: var(--gold);
-  font-weight: 500;
-}
-.account__btn--go:hover { background: var(--gold-soft); border-color: var(--gold-soft); color: var(--bg); }
+.import__btn:hover { border-color: var(--green-soft); color: var(--green); }
 
 /* ------------------------------------------------------------------ *
    Exploration Mode (EXP §7, §9, §11)
@@ -1379,6 +1396,8 @@ p { margin: 0; }
   .caption { padding-block: 0.3rem; row-gap: 0; }
   .caption__meta { row-gap: 0; }
   .caption__link { padding: 0.65rem 0; }
+  .caption__go { padding: 0.65rem 0.9rem; }
+  .import__btn { padding: 0.75rem 0.95rem; }
   .detail__close { padding: 0.8rem 0.85rem; top: 0.1rem; right: 0.1rem; }
   .cluster__step { padding: 0.65rem 0.9rem; }
   .cluster__core-btn,

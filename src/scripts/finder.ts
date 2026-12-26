@@ -2,7 +2,7 @@
  * The search box, as used by the map and by Exploration Mode.
  *
  * Both work the same way: names already on screen are matched as you type,
- * and Last.fm is asked for others after a short pause. What a choice *does*
+ * and MusicBrainz is asked for others after a short pause. What a choice *does*
  * is up to whoever owns the box.
  */
 
@@ -22,7 +22,7 @@ export interface FinderOptions {
   signal: AbortSignal;
   /** Matches among what is already loaded. `query` is folded already. */
   local: (query: string) => Suggestion[];
-  /** Matches from Last.fm, for the text exactly as typed. */
+  /** Matches from further away, for the text exactly as typed. */
   remote?: (text: string) => Promise<Suggestion[]>;
   /** The text changed; null once the box is empty or a choice was made. */
   onQuery?: (query: string | null) => void;
@@ -38,7 +38,7 @@ export interface Finder {
 }
 
 const MAX_LOCAL = 8;
-/** How long to wait after the last keystroke before asking Last.fm. */
+/** How long to wait after the last keystroke before asking further. */
 const REMOTE_DELAY_MS = 350;
 const MIN_REMOTE_CHARS = 2;
 
@@ -155,7 +155,7 @@ export function wireFinder(options: FinderOptions): Finder {
         ? `${all.length - local.length} more — keep typing to narrow it down`
         : "";
     const ask = options.remote && text.length >= MIN_REMOTE_CHARS;
-    render(local, more || (local.length ? "" : ask ? "Asking Last.fm…" : options.empty));
+    render(local, more || (local.length ? "" : ask ? "Looking further…" : options.empty));
     if (!ask) return;
 
     timer = window.setTimeout(() => {
@@ -173,7 +173,7 @@ export function wireFinder(options: FinderOptions): Finder {
                 ? ""
                 : found
                   ? options.empty
-                  : "Couldn't reach Last.fm to look further."),
+                  : "Couldn't look further just now."),
           );
         });
     }, REMOTE_DELAY_MS);

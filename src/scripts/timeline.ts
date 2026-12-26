@@ -1,11 +1,11 @@
 /**
  * Taste Evolution — the same galaxy, year by year.
  *
- * This is the controller: it reads the account's weekly charts through
+ * This is the controller: it cuts the library into years through
  * lib/history.ts, turns them into a temporal model through lib/temporal.ts,
  * builds **one** reference graph and layout, and then does nothing to the map
  * except change how big each bubble is and how solid it looks. Moving
- * through time never re-clusters, never re-lays-out and never asks Last.fm
+ * through time never re-clusters, never re-lays-out and never asks again
  * who sounds like whom again (TE-REQ-7/8, TE-REQ-28) — because none of those
  * things is what changed. What changed is the listening.
  *
@@ -21,18 +21,18 @@ import {
   group,
   prune,
   type Artist,
-  type BuildMeta,
   type Cluster,
 } from "../lib/build.ts";
 import * as cache from "../lib/cache.ts";
 import {
   frameShort,
-  loadHistory,
+  dayLabel,
+  historyFrames,
   nearestFrame,
   resolutionOf,
   type TemporalFrame,
 } from "../lib/history.ts";
-import * as api from "../lib/lastfm.ts";
+import { lastPlay, topTracks, type Library } from "../lib/library.ts";
 import { adjacency, type Point } from "../lib/layout.ts";
 import {
   buildStates,
@@ -79,13 +79,16 @@ export interface TimelineHost {
   canvas: HTMLCanvasElement;
   veil: HTMLDivElement;
   state: ViewState;
+  /** The listening to show, which may still have to be fetched. */
+  library: () => Promise<Library>;
+  title: string;
   /** True once the visitor has moved on and this timeline is history. */
   stale: () => boolean;
   /** Aborted when the visitor leaves before the timeline is on screen. */
   signal: AbortSignal;
   boot: (
     artists: Artist[],
-    meta: BuildMeta,
+    meta: { title: string; description: string },
     options: BootOptions,
   ) => MapView;
   adopt: (view: MapView, frame: string) => void;
@@ -218,39 +221,17 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   // §34.3 — the shell appears at once, so nobody is left looking at a blank
   // canvas wondering whether anything is happening.
   if (bar) bar.hidden = false;
-  if (status) status.textContent = "Reading the weekly charts…";
-  if (veilText) veilText.textContent = "Reading years of weekly charts…";
-  if (veilSub) {
-    veilSub.hidden = false;
-    veilSub.textContent =
-      "Last.fm keeps one chart per week. They are being read back and added " +
-      "up into years — the first visit is the slow one; after that they are " +
-      "kept in this browser.";
-  }
+  if (status) status.textContent = `Counting the ${unit}s…`;
+  if (veilText) veilText.textContent = "Drawing the timeline…";
+  if (veilSub) veilSub.hidden = true;
 
   exitBtn?.addEventListener("click", () => host.onExit(), { signal });
 
   /* ── 1. the history itself ─────────────────────────────────────────── */
 
-  let frames: Map<string, TemporalFrame>;
+  let library: Library;
   try {
-    frames = await loadHistory(state.user, {
-      resolution,
-      selected: state.frame || undefined,
-      cancelled: gone,
-      events: {
-        onFrames(ids) {
-          if (gone()) return;
-          renderFrameButtons(ids);
-        },
-        onFrame(frame, loaded, total) {
-          if (gone()) return;
-          if (status) {
-            status.textContent = `Reading ${frame.label} — ${loaded} of ${total} ${unit}s`;
-          }
-        },
-      },
-    });
+    library = await host.library();
   } catch (err) {
     if (!gone()) {
       teardown();
@@ -260,42 +241,25 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   }
   if (gone()) return;
 
-  // §42 — Last.fm hands back a chart for every week since the account was
-  // created, including the years before it was used. Those are not frames of
-  // anybody's listening history, so the timeline starts where the listening
-  // does and ends where it stops; quiet years *inside* that span are real
-  // and stay.
-  const all = [...frames.values()];
-  const first = all.findIndex((f) => f.totalPlays > 0);
-  const last = all.findLastIndex((f) => f.totalPlays > 0);
-  if (first === -1) {
+  const frames = historyFrames(library, resolution);
+  const ordered = [...frames.values()];
+  if (!ordered.length) {
     teardown();
-    // Nothing played and nothing read are different answers.
-    host.onError(
-      all.some((f) => f.missing > 0)
-        ? new Error("no weekly chart could be read")
-        : new EmptyHistoryError(state.user),
-    );
+    host.onError(new EmptyHistoryError());
     return;
   }
-  const ordered = all.slice(first, last + 1);
-  const withListening = ordered.filter((f) => f.totalPlays > 0);
 
   const ids = ordered.map((f) => f.id);
   renderFrameButtons(ids);
 
   let selected =
     (state.frame && nearestFrame(ids, state.frame)) ||
-    withListening[withListening.length - 1].id;
+    ids[ids.length - 1];
 
   /* ── 2. one universe, one graph, one layout ────────────────────────── */
 
   if (status) status.textContent = "Working out who lives on this map…";
   const names = buildUniverse(ordered);
-  const urls = new Map<string, string>();
-  for (const frame of ordered) {
-    for (const [name, url] of frame.urls) if (!urls.has(name)) urls.set(name, url);
-  }
 
   const inUniverse = new Set(names);
   const totals = new Map<string, number>();
@@ -314,7 +278,6 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     id: i,
     name,
     plays: totals.get(name) || 0,
-    url: urls.get(name) || `https://www.last.fm/music/${encodeURIComponent(name)}`,
     image: "",
     tags: [],
     r: referenceRadius(totals.get(name) || 1, minTotal, maxTotal),
@@ -329,7 +292,10 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   const scale = playScale(table, ordered);
 
   if (status) status.textContent = "Reading who sounds like whom…";
-  const pairs = await gatherSimilarity(artists, (done, total) => {
+  const tracksOf = topTracks(library);
+  const position = new Map(library.artists.map((name, i) => [name, i]));
+  const known = names.map((name) => ({ name, tracks: tracksOf(position.get(name)!) }));
+  const { pairs, failed } = await gatherSimilarity(known, (done, total) => {
     if (!gone() && status) {
       status.textContent = `Reading who sounds like whom — ${done} of ${total}`;
     }
@@ -342,22 +308,14 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
 
   /* ── 3. the map, driven by frames rather than by a simulation ──────── */
 
-  const meta: BuildMeta = {
-    user: state.user,
-    period: state.period,
-    profileUrl: api.profileUrl(state.user),
-    totalScrobbledArtists: 0,
-    description: "",
-  };
-
-  const inner = host.boot(artists, meta, {
+  const inner = host.boot(artists, { title: host.title, description: "" }, {
     playsLabel: (a) => {
       const plays = table.get(a.id)?.states.get(selected)?.plays || 0;
       const label = frames.get(selected)?.label || selected;
       return `${plural(plays, "play")} · ${label}`;
     },
     imageCaption: () =>
-      `${state.user} · ${frames.get(selected)?.label || selected}`,
+      `${host.title} · ${frames.get(selected)?.label || selected}`,
     // The year's own rank is in the temporal block below; ranking by the
     // whole range's totals here would just disagree with it.
     rankLine: () => null,
@@ -564,14 +522,12 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     summaryEl.append(head);
 
     view.setCaptionScope(
-      `${state.user}'s Last.fm listening in ${frame.label}, reconstructed from ` +
-        `Last.fm's weekly charts: ${plural(summary.activeArtists, "artist")} ` +
-        `played that ${unit}, sized by plays in ${frame.label}. Positions are the ` +
+      `${host.title} in ${frame.label}: ` +
+        `${plural(summary.activeArtists, "artist")} played that ${unit}, sized by plays in ${frame.label}. Positions are the ` +
         `same in every ${unit} — only the listening moves.`,
     );
     view.setStatus(
-      `${frame.label} · ${plural(summary.totalPlays, "mapped play")}` +
-        (summary.complete ? "" : ` · partial ${unit}`),
+      `${frame.label} · ${plural(summary.totalPlays, "mapped play")}`,
     );
     if (note) {
       note.hidden = summary.activeArtists > 0;
@@ -579,8 +535,8 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     }
 
     if (summary.totalPlays === 0) {
-      // §42 — an empty year is a fact about the account, not a broken frame.
-      line(`Very little listening recorded in ${frame.label}.`);
+      // §42 — an empty year is a fact about the listener, not a broken frame.
+      line(`Nothing much was played in ${frame.label}.`);
       return;
     }
 
@@ -588,7 +544,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
       `${plural(summary.totalPlays, "mapped play")} · ${plural(
         summary.activeArtists,
         "active artist",
-      )}${summary.complete ? "" : " · partial"}`,
+      )}`,
     );
     if (summary.topArtist) line(`Most played: ${summary.topArtist}`);
     if (summary.biggestRiser) {
@@ -619,11 +575,9 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
       // §45 — the group keeps its name; only its core changes year to year.
       if (c.core.length) line(`${frame.label} core: ${c.core.join(", ")}`, "timeline__fact timeline__fact--quiet");
     }
-    if (!summary.complete) {
-      line(
-        `${plural(frame.missing, "week")} of ${frame.label} could not be read, so these totals are a floor rather than an exact count.`,
-        "timeline__fact timeline__fact--quiet",
-      );
+    if (frame.id === ids[ids.length - 1]) {
+      // Otherwise a year cut short reads as a year of listening less.
+      line(`The history ends on ${dayLabel(lastPlay(library))}.`, "timeline__fact timeline__fact--quiet");
     }
   }
 
@@ -667,8 +621,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
       }
     }
     if (entry.firstSeen) {
-      // §39 — what the weekly charts can actually support, no more.
-      add(`First chart appearance: ${frames.get(entry.firstSeen)?.label || entry.firstSeen}`);
+      add(`First played: ${frames.get(entry.firstSeen)?.label || entry.firstSeen}`);
     }
     return wrap;
   }
@@ -700,8 +653,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     for (const btn of buttons.values()) btn.disabled = !on;
   }
 
-  // The same years seen closer, or the same months from further away. The
-  // weeks have all been read by now, so neither costs another request.
+  // The same years seen closer, or the same months from further away.
   yearsBtn?.addEventListener("click", () => {
     if (unit === "month") host.onFrameRequest(selected.slice(0, 4));
   }, { signal });
@@ -776,12 +728,9 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
 
   function setLoadedStatus() {
     if (!status) return;
-    const incomplete = ordered.filter((f) => !f.complete).length;
     status.textContent =
-      `${plural(ids.length, unit)} from Last.fm's weekly charts` +
-      (incomplete
-        ? ` · ${incomplete} with a week that could not be read`
-        : "");
+      plural(ids.length, unit) +
+      (failed ? ` · ${plural(failed, "artist")} not looked up` : "");
   }
   setLoadedStatus();
 }

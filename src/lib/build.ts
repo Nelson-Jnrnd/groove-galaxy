@@ -2,23 +2,27 @@
  * Building a map, live.
  *
  * Emits as it goes rather than returning once at the end, because the
- * expensive part (one similarity call per artist) is exactly the part the
+ * slow part (one similarity call per artist) is exactly the part the
  * map does not need in order to appear. The order is:
  *
- *   1. one call for the artist set → every bubble exists, correctly sized;
+ *   1. the artist set, from the library → every bubble exists, correctly sized;
  *   2. similarity streams in → edges accumulate and the layout settles;
  *   3. groups are found once the graph is whole;
  *   4. tags and cover art arrive afterwards, enriching a map already in use.
  */
-import * as api from "./lastfm.ts";
+import * as api from "./artists.ts";
+import { norm } from "./names.ts";
 import { adjacency, louvain, type Edge, type Neighbour } from "./layout.ts";
-import { describePeriod, periodInfo, type Period } from "./period.ts";
+import { dayLabel } from "./history.ts";
+import { lastPlay, topArtists, type Library } from "./library.ts";
+import { describePeriod, playFloor, type Period } from "./period.ts";
+
+export { norm };
 
 export interface Artist {
   id: number;
   name: string;
   plays: number;
-  url: string;
   image: string;
   tags: string[];
   r: number;
@@ -35,7 +39,7 @@ export interface Artist {
   y: number;
   /**
    * Rendering opacity, 0–1. Always 1 on a normal map; the timeline uses it
-   * to fade an artist the account was not listening to in the shown year
+   * to fade an artist the listener was not playing in the shown year
    * without disturbing the geometry everything else is placed by.
    */
   alpha?: number;
@@ -53,11 +57,8 @@ export interface Cluster {
 /**
  * REQ-2 — the inclusion rule, stated on the page (REQ-3).
  *
- * The cap is what keeps a live build to a few seconds (TP-REQ-14); the floor
- * drops the one-play tail, which has no similarity structure to place it by.
- * The floor itself lives with the period (TP-REQ-13) — twenty-five plays is
- * a reasonable bar across a whole history and an impossible one across a
- * week.
+ * The cap is what keeps a build to seconds (TP-REQ-14); the floor, which
+ * lives with the period (TP-REQ-13), drops the one-play tail.
  */
 export const SELECTION = { limit: 300 };
 
@@ -87,9 +88,6 @@ export const PALETTE = [
   "#6fb3a8", "#b6a98c", "#8fae62", "#cf7f7f", "#7f9ec9", "#c0a5d3",
 ];
 
-export const norm = (name: string) =>
-  name.toLowerCase().normalize("NFKD").trim();
-
 /**
  * REQ-5 / OQ-7 — radius from play count, logarithmically. Play counts run
  * from thousands to tens, so a linear scale would render the tail as dust.
@@ -114,35 +112,30 @@ export interface BuildEvents {
 }
 
 export interface BuildMeta {
-  user: string;
-  period: Period;
-  profileUrl: string;
-  totalScrobbledArtists: number;
+  /** Whose listening this is, for the caption of a saved image. */
+  title: string;
   description: string;
 }
 
 export class EmptyHistoryError extends Error {}
 
 /**
- * Build the map for one account. Returns once the graph and groups are
- * complete; artwork and tags keep arriving through the callbacks after.
+ * Build the map for one period of a library. Returns once the graph and
+ * groups are complete; artwork and tags keep arriving through the callbacks
+ * after. The answer is how many artists couldn't be looked up.
  */
 export async function build(
-  user: string,
+  library: Library,
+  title: string,
   period: Period,
   events: BuildEvents,
-): Promise<Artist[]> {
-  const info = periodInfo(period);
-  const { artists: top, total } = await api.topArtists(
-    user,
-    period,
-    SELECTION.limit,
-  );
-
+): Promise<number> {
+  const { artists: top, total } = topArtists(library, period);
+  const floor = playFloor(period, top.map((a) => a.plays));
   const chosen = top
-    .filter((a) => a.plays >= info.minPlays)
+    .filter((a) => a.plays >= floor)
     .slice(0, SELECTION.limit);
-  if (chosen.length < 3) throw new EmptyHistoryError(user);
+  if (chosen.length < 3) throw new EmptyHistoryError();
 
   const plays = chosen.map((a) => a.plays);
   const minPlays = Math.min(...plays);
@@ -154,7 +147,6 @@ export async function build(
     id: i,
     name: a.name,
     plays: a.plays,
-    url: a.url,
     image: "",
     tags: [],
     r: radiusFor(a.plays, minPlays, maxPlays),
@@ -165,16 +157,18 @@ export async function build(
   }));
 
   events.onArtists(artists, {
-    user,
-    period,
-    profileUrl: api.profileUrl(user),
-    totalScrobbledArtists: total,
-    description: describePeriod(period, user, artists.length, total),
+    title,
+    description: describePeriod(period, {
+      shown: artists.length,
+      total,
+      floor,
+      until: dayLabel(lastPlay(library)),
+    }),
   });
 
   /* ── similarity, streamed ──────────────────────────────────────────── */
 
-  const pairs = await gatherSimilarity(artists, (done, count, soFar) => {
+  const { pairs, failed } = await gatherSimilarity(chosen, (done, count, soFar) => {
     events.onEdges(prune(artists, soFar), done, count);
   });
 
@@ -191,7 +185,7 @@ export async function build(
 
   void enrich(artists, clusters, events);
 
-  return artists;
+  return failed;
 }
 
 /**
@@ -203,13 +197,14 @@ export async function build(
  * cache is what makes the second caller nearly free.
  */
 export async function gatherSimilarity(
-  artists: Artist[],
+  artists: api.Known[],
   onProgress?: (
     done: number,
     total: number,
     pairs: Map<string, number>,
   ) => void,
-): Promise<Map<string, number>> {
+): Promise<{ pairs: Map<string, number>; failed: number }> {
+  let failed = await api.identify(artists);
   const index = new Map(artists.map((a, i) => [norm(a.name), i]));
   /** pair key "i:j" (i<j) → strongest match seen in either direction */
   const pairs = new Map<string, number>();
@@ -217,7 +212,10 @@ export async function gatherSimilarity(
 
   await Promise.all(
     artists.map(async (artist, self) => {
-      const list = await api.similar(artist.name).catch(() => []);
+      const list = await api.similar(artist.name).catch(() => {
+        failed++;
+        return [];
+      });
       for (const other of list) {
         const j = index.get(norm(other.name));
         if (j === undefined || j === self) continue;
@@ -233,7 +231,7 @@ export async function gatherSimilarity(
       }
     }),
   );
-  return pairs;
+  return { pairs, failed };
 }
 
 /** Keep each artist's strongest edges, so one hub can't dominate the map. */

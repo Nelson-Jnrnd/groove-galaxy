@@ -5,7 +5,7 @@ import { group, type Artist } from "../src/lib/build.ts";
 import { adjacency } from "../src/lib/layout.ts";
 
 const artist = (id: number): Artist => ({
-  id, name: `A${id}`, plays: 100 - id, url: "", image: "", tags: [],
+  id, name: `A${id}`, plays: 100 - id, image: "", tags: [],
   r: 10, cluster: -1, similar: [], x: 0, y: 0,
 });
 
