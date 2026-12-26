@@ -3,9 +3,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import SiteHeader from "../components/SiteHeader.astro";
 import { PERIODS, DEFAULT_PERIOD } from "../lib/period.ts";
 
-// Whose listening history the map shows by default. A `?user=` parameter
-// overrides it, which is most of what a "show me mine" control will need.
-const DEFAULT_USER = "NestorDHCP";
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 ---
 
 <BaseLayout>
@@ -13,7 +11,7 @@ const DEFAULT_USER = "NestorDHCP";
 
   <main class="app" id="map">
     <!-- ─── The map ─── -->
-    <div class="stage" id="stage" data-state="loading" data-default-user={DEFAULT_USER}>
+    <div class="stage" id="stage" data-state="loading" data-example={`${base}/example.json`}>
       <canvas id="canvas" class="stage__canvas"></canvas>
 
       <!--
@@ -32,9 +30,9 @@ const DEFAULT_USER = "NestorDHCP";
           <div class="veil__inner">
             <p class="quiet">
               The map is built and drawn in the browser, so it needs
-              JavaScript. The short version: the 300 artists I have played
-              most on Last.fm, sized by how much I have played them and
-              placed next to the artists the data says they are most alike.
+              JavaScript. The short version: the artists somebody has played
+              most, sized by how much, and placed next to the artists the
+              data says they are most alike.
             </p>
           </div>
         </div>
@@ -44,12 +42,22 @@ const DEFAULT_USER = "NestorDHCP";
       <div class="stage__veil" id="veil">
         <div class="veil__inner">
           <div class="veil__pulse" aria-hidden="true"></div>
-          <p class="quiet" id="veil-text" role="status">Reading the scrobbles…</p>
+          <p class="quiet" id="veil-text" role="status">Drawing the map…</p>
           <p class="quiet veil__sub" id="veil-sub" hidden></p>
-          <button type="button" class="veil__retry" id="veil-retry" hidden>
-            Try another account
+          <button type="button" class="veil__retry" id="veil-again" hidden>
+            Try again
           </button>
         </div>
+      </div>
+
+      <!-- A year with nothing in it says so, rather than being a black map. -->
+      <p class="stage__note quiet" id="stage-note" hidden></p>
+
+      <!-- A load that failed while an earlier map was on screen. -->
+      <div class="notice" id="notice" hidden>
+        <p id="notice-text"></p>
+        <button type="button" class="explore__btn notice__action" id="notice-action"></button>
+        <button type="button" class="explore__btn" id="notice-close" aria-label="Dismiss">✕</button>
       </div>
 
       <!-- ─── Controls ─── -->
@@ -73,8 +81,7 @@ const DEFAULT_USER = "NestorDHCP";
 
         <!--
           The rolling period (TP-REQ-3): always visible, never behind a
-          settings panel, and never showing Last.fm's own names for these
-          windows (TP-REQ-2). "Explore over time" sits apart from it on
+          settings panel. "Explore over time" sits apart from it on
           purpose — "12 months" and "2025" are not two options of the same
           kind (§33).
         -->
@@ -96,8 +103,9 @@ const DEFAULT_USER = "NestorDHCP";
             class="period period--timeline"
             id="timeline-enter"
             aria-pressed="false"
-            title="Move through this account's listening year by year"
-          >Explore over time →</button>
+            aria-label="Explore over time"
+            title="Move through the listening year by year"
+          ><span class="period__long">Explore over time</span><span class="period__short">Timeline</span> →</button>
         </div>
 
         <div class="zoom" role="group" aria-label="Zoom and view">
@@ -105,6 +113,14 @@ const DEFAULT_USER = "NestorDHCP";
           <button type="button" class="zoom__btn" id="zoom-in" aria-label="Zoom in">+</button>
           <button type="button" class="zoom__btn zoom__btn--wide" id="reset" title="Reset the view">
             reset
+          </button>
+          <button
+            type="button"
+            class="zoom__btn zoom__btn--wide"
+            id="save"
+            title="Save this view as an image"
+          >
+            save
           </button>
         </div>
       </div>
@@ -122,14 +138,15 @@ const DEFAULT_USER = "NestorDHCP";
           <span class="legend__chev" aria-hidden="true">▸</span>
         </button>
         <div class="legend__body" id="legend-body" hidden>
+          <ul class="legend__list" id="legend-list"></ul>
           <p class="legend__note">
             Colours mark groups the similarity data fell into on its own. Each
-            name is the tag most distinctive to that group's artists — a
+            name is the genre most distinctive to that group's artists — a
             description of what landed there, not a label anything was sorted
-            by. Pick one to zoom into that region and see the artists sitting
+            by. A percentage says how much of the group it fits, when that is
+            less than most of it. Pick one to zoom into that region and see the artists sitting
             just beyond it.
           </p>
-          <ul class="legend__list" id="legend-list"></ul>
         </div>
       </div>
 
@@ -146,7 +163,7 @@ const DEFAULT_USER = "NestorDHCP";
         <p class="sr-only">
           A spatial map of artists. Bubbles sit near the artists they are
           similar to; the horizontal and vertical directions carry no meaning
-          on their own. Moving through this list pans the map to each artist
+          on their own. The arrow keys move through this list, which pans the map to each artist
           in turn; activating one opens its details. Searching by name is
           usually quicker — the search box is just before this list.
         </p>
@@ -174,10 +191,30 @@ const DEFAULT_USER = "NestorDHCP";
       <div class="explore" id="explore" hidden>
         <div class="explore__bar">
           <nav class="trail" id="explore-trail" aria-label="Exploration trail"></nav>
+          <div class="finder finder--explore">
+            <label class="sr-only" for="explore-search">Go to any artist</label>
+            <input
+              id="explore-search"
+              class="finder__input"
+              type="search"
+              placeholder="Go to any artist…"
+              autocomplete="off"
+              spellcheck="false"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="explore-results"
+              aria-autocomplete="list"
+            />
+            <ul class="finder__results" id="explore-results" role="listbox" aria-label="Matching artists" hidden></ul>
+          </div>
           <div class="explore__actions">
             <!-- The period this exploration inherited (§18): which Galaxy
                  "beyond your Galaxy" is measured against. -->
             <p class="explore__period quiet" id="explore-period"></p>
+            <div class="explore__zoom" role="group" aria-label="Zoom">
+              <button type="button" class="explore__btn" id="explore-zoom-out" aria-label="Zoom out">−</button>
+              <button type="button" class="explore__btn" id="explore-zoom-in" aria-label="Zoom in">+</button>
+            </div>
             <button
               type="button"
               class="explore__btn"
@@ -193,7 +230,10 @@ const DEFAULT_USER = "NestorDHCP";
             </button>
           </div>
         </div>
-        <p class="explore__status quiet" id="explore-status" role="status"></p>
+        <div class="explore__status quiet" id="explore-status-box" hidden>
+          <span id="explore-status" role="status"></span>
+          <button type="button" class="explore__btn" id="explore-retry" hidden>Try again</button>
+        </div>
       </div>
 
       <!-- Opt-in artist detail: closed until "Artist info" is pressed, so it
@@ -223,6 +263,10 @@ const DEFAULT_USER = "NestorDHCP";
           <button type="button" class="timeline__btn timeline__btn--play" id="timeline-play" aria-pressed="false">▶ Play</button>
           <button type="button" class="timeline__btn" id="timeline-next" aria-label="Next year">▶</button>
         </div>
+        <div class="timeline__resolution" role="group" aria-label="Step size">
+          <button type="button" class="timeline__frame" id="timeline-years" aria-pressed="true">Years</button>
+          <button type="button" class="timeline__frame" id="timeline-months" aria-pressed="false">Months</button>
+        </div>
         <ul class="timeline__frames" id="timeline-frames" aria-label="Years"></ul>
         <button type="button" class="timeline__exit" id="timeline-exit">Exit timeline</button>
       </div>
@@ -235,8 +279,8 @@ const DEFAULT_USER = "NestorDHCP";
       <p class="caption__scope" id="caption-scope">&nbsp;</p>
       <p class="caption__meta">
         <span id="caption-asof"></span>
-        <button type="button" class="caption__link" id="account-open">
-          Map another account
+        <button type="button" class="caption__link" id="import-open">
+          Map your own Spotify listening
         </button>
         <button
           type="button"
@@ -248,47 +292,69 @@ const DEFAULT_USER = "NestorDHCP";
       </p>
     </div>
 
-    <!--
-      Whose map to draw. Any public Last.fm account works, because
-      user.getTopArtists is a public read — there is nothing to sign in to
-      and nothing leaves the browser.
-    -->
-    <dialog class="account" id="account">
-      <form method="dialog" class="account__form" id="account-form">
-        <h2 class="account__h">Whose listening history?</h2>
-        <p class="account__note">
-          Any public Last.fm account. There is no sign-in — the map is built
-          in your browser from the same public data the profile page shows.
+    <!-- Where a visitor's own history comes in, and where it is removed. -->
+    <dialog class="import" id="import" aria-labelledby="import-title">
+      <div class="import__inner">
+        <button type="button" class="import__close" id="import-close" aria-label="Close">✕</button>
+        <h2 class="import__h" id="import-title">Map your own Spotify listening</h2>
+
+        <div class="import__own" id="import-own" hidden>
+          <p id="import-own-text"></p>
+          <p class="import__own-actions">
+            <button type="button" class="import__btn" id="import-switch"></button>
+            <button type="button" class="import__btn" id="import-delete">Delete it</button>
+          </p>
+        </div>
+
+        <ol class="import__steps">
+          <li>
+            <h3>Ask Spotify for your history</h3>
+            <p>
+              Open <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">your
+              Spotify privacy page</a>, go to “Download your data”, tick
+              <strong>Extended streaming history</strong> and request it.
+              Then click the link in the email Spotify sends to confirm.
+            </p>
+          </li>
+          <li>
+            <h3>Wait for the file</h3>
+            <p>
+              Spotify emails you again when it is ready. That can take up to
+              30 days, and is often quicker.
+            </p>
+          </li>
+          <li>
+            <h3>Bring it here</h3>
+            <label class="import__drop" id="import-drop">
+              <input
+                class="sr-only"
+                id="import-file"
+                type="file"
+                accept=".zip,.json,application/zip,application/json"
+                multiple
+              />
+              <span class="import__pick">Choose the .zip file</span>
+              <span class="import__hint">or drop it here. The .json files inside it work too.</span>
+            </label>
+            <p class="import__status" id="import-status" role="status" hidden></p>
+            <p class="import__own-actions" id="import-choice" hidden>
+              <button type="button" class="import__btn" id="import-replace">Replace it</button>
+              <button type="button" class="import__btn" id="import-keep">Keep what I have</button>
+            </p>
+            <p class="import__error" id="import-error" role="alert" hidden></p>
+          </li>
+        </ol>
+
+        <p class="import__note">
+          The file is read in your browser and is never uploaded. Of what is
+          in it, only the artists, the songs and when you played them are
+          kept, in this browser. To find out who sounds like whom, the names
+          of your most played artists and a few of their songs are looked up
+          on ListenBrainz, and their covers in the Cover Art Archive. Names
+          you search for go to MusicBrainz. None of them are told who is
+          asking.
         </p>
-
-        <label class="sr-only" for="account-input">Last.fm username</label>
-        <input
-          class="account__input"
-          id="account-input"
-          name="user"
-          type="text"
-          placeholder="Last.fm username"
-          autocomplete="username"
-          spellcheck="false"
-          autocapitalize="none"
-          required
-        />
-        <p class="account__error" id="account-error" role="alert" hidden></p>
-
-        <div class="account__recent" id="account-recent" hidden>
-          <p class="account__recent-head">Already in this browser's cache</p>
-          <ul class="account__recent-list" id="account-recent-list"></ul>
-        </div>
-
-        <div class="account__actions">
-          <button type="button" class="account__btn" id="account-cancel">
-            Cancel
-          </button>
-          <button type="submit" class="account__btn account__btn--go">
-            Show this map
-          </button>
-        </div>
-      </form>
+      </div>
     </dialog>
 
     <!-- ─── Method note ─── -->
@@ -301,23 +367,24 @@ const DEFAULT_USER = "NestorDHCP";
 
           <dt>How big a bubble is</dt>
           <dd>
-            Bubble size follows how much this account has actually listened to
-            that artist — their own scrobble count, not the artist's
-            popularity — counted inside whichever period is selected above, or
-            inside the selected year in the timeline. Never a lifetime total
-            shown on a map of one month. The scale is logarithmic, so an artist
+            Bubble size follows how often the artist was played, not how
+            popular they are, counted inside whichever period is selected
+            above, or inside the selected year in the timeline. A play counts
+            from thirty seconds on. The scale is logarithmic, so an artist
             with a few dozen plays is still visible next to one with several
             thousand.
           </dd>
 
           <dt>Why bubbles sit where they sit</dt>
           <dd>
-            Each artist is linked to the artists Last.fm's own listening data
-            says they are most alike. Those links pull artists together, every
+            Each artist is linked to the artists that ListenBrainz users play
+            in the same sittings. Those links pull artists together, every
             other pair pushes apart, and the whole thing is relaxed until
             nothing overlaps. Nobody sorted anyone into a genre first — open
             any bubble and it will show you the specific artists it was pulled
-            toward, and how strong each of those links is.
+            toward, and how strong each of those links is. Artists that
+            ListenBrainz knows nothing about are placed near the ones you
+            play them next to.
           </dd>
 
           <dt>What the directions mean</dt>
@@ -330,58 +397,64 @@ const DEFAULT_USER = "NestorDHCP";
 
           <dt>The colours</dt>
           <dd>
-            Groups are found by passing labels around the same similarity
-            links until they settle — an outcome of the data, not a set of
-            buckets defined in advance. Each group's name is simply the
-            Last.fm tag most distinctive to the artists that landed in it.
+            Groups are found by looking for sets of artists linked to each
+            other more than to the rest of the map — an outcome of the data,
+            not a set of buckets defined in advance. Each group's name is simply the
+            MusicBrainz genre most distinctive to the artists that landed in it.
             Grey bubbles are artists with no strong tie to anything else here.
           </dd>
 
           <dt>Moving through time</dt>
           <dd>
-            The period buttons rebuild the map from one of Last.fm's rolling
-            windows — the last week, month, three months, six months, year, or
-            the whole history. Bubble size is always plays inside the window
-            you picked, never lifetime plays.
+            The period buttons rebuild the map from the last week, month, three
+            months, six months or year of the history, or from all of it.
+            They count back from the last play in the file, not from today,
+            so a file from last spring still has a last week.
             <br /><br />
-            "Explore over time" is a different thing. Last.fm cannot report an
-            arbitrary calendar year, so those years are reconstructed from its
-            weekly charts: one chart per week, added up. A week that straddles
-            New Year is counted whole, in whichever year contains the middle
-            of that week — so the boundaries follow Last.fm's own weekly
-            granularity rather than the calendar exactly. Positions, groups and
-            colours are worked out once for the whole timeline and then held
-            still: when a year changes, what changes is how much each artist
-            was played, because that is the only thing that actually changed.
+            "Explore over time" cuts the same history into calendar years or
+            months. Positions, groups and colours are worked out once for the
+            whole timeline and then held still: when a year changes, what
+            changes is how much each artist was played, because that is the
+            only thing that actually changed. Dates are UTC, which is how
+            Spotify writes them.
           </dd>
 
           <dt>Going beyond the map</dt>
           <dd>
-            The map is the territory this account has actually listened to.
-            Last.fm's similarity data reaches past it, and exploring is how
+            The map is the territory this listener has actually played.
+            The similarity data reaches past it, and exploring is how
             you cross that border. Picking a group in the legend zooms into
             that region and works out which artists just outside the map its
             members point at — each one shown with the artists on the map
             responsible for it. Opening any artist's own system recentres
             everything on them: the artists closest to them in the data sit
-            nearest, whether or not this account has ever played them. Each
-            step outward asks Last.fm about exactly one more artist, and the
+            nearest, whether or not they have ever been played. Each
+            step outward asks about exactly one more artist, and the
             trail along the top always shows the way back.
             <br /><br />
             "Beyond your Galaxy" means "not in the artist set this map is
-            showing" — which depends on the period you picked. It is not a
-            claim that the account has never listened to them; that is
-            something this page has no way to know, so it never says it.
+            showing" — which depends on the period you picked. An artist
+            played only once or twice isn't on the map either, so it is not a
+            claim that they were never listened to.
           </dd>
 
           <dt>Where it comes from</dt>
-          <dd id="about-fresh"></dd>
+          <dd>
+            The listening comes from the file Spotify gives anyone who asks
+            for their own data. It is read in your browser and stays there;
+            there is no server behind this page. The example listener is made
+            up. What is looked up about artists is kept in this browser for a
+            month, so coming back is close to instant.
+          </dd>
         </dl>
         <p class="about__foot">
-          Data from <a href="https://www.last.fm/api" target="_blank" rel="noopener noreferrer">Last.fm</a>,
-          read with the same public, read-only key the
-          <a id="about-music" href="https://nelson-j.ch/music" target="_top">/music</a>
-          page uses. <a id="about-profile" href="https://www.last.fm/user/NestorDHCP" target="_blank" rel="noopener noreferrer">Profile ↗</a>
+          Similarity and popularity from
+          <a href="https://listenbrainz.org" target="_blank" rel="noopener noreferrer">ListenBrainz</a>,
+          artists and genres from
+          <a href="https://musicbrainz.org" target="_blank" rel="noopener noreferrer">MusicBrainz</a>,
+          covers from the
+          <a href="https://coverartarchive.org" target="_blank" rel="noopener noreferrer">Cover Art Archive</a>.
+          Not affiliated with Spotify.
         </p>
       </div>
     </section>

@@ -1,15 +1,14 @@
 /**
- * A small persistent cache for Last.fm responses.
+ * A small persistent cache for what was looked up about artists.
  *
  * The point of it is one observation: **similarity is not personal.** That
  * Daft Punk is close to Justice is true of everybody's map, so those entries
  * are worth keeping for a long time and are equally useful to whoever's
  * listening history is being drawn next. The same goes for an artist's tags
- * and their cover art. Only the play counts belong to one person, and those
- * are the one thing that goes stale quickly.
+ * and their cover art. The listening itself is not in here; it has a
+ * database of its own (see library.ts).
  *
- * So entries are filed by kind, each kind with its own lifetime, in
- * IndexedDB — localStorage is synchronous (it would jank the map mid-layout)
+ * Entries are filed by kind, each kind with its own lifetime, in IndexedDB — localStorage is synchronous (it would jank the map mid-layout)
  * and caps out around 5 MB, which a few hundred artists can approach.
  *
  * Everything degrades quietly: private-browsing modes, disabled storage and
@@ -19,11 +18,15 @@
 
 const DB_NAME = "groove-galaxy";
 /** Bump to invalidate every cached entry after a shape change. */
-const DB_VERSION = 1;
-const STORE = "lastfm";
+const DB_VERSION = 2;
+const STORE = "lookups";
 
 /** How long each kind of entry stays trustworthy. */
 export const TTL = {
+  /** Which artist a name means. */
+  who: 30 * 24 * 3600e3,
+  /** The same, going by nothing but the name. */
+  guess: 30 * 24 * 3600e3,
   /** Who sounds like whom barely moves, and is the expensive thing to fetch. */
   similar: 30 * 24 * 3600e3,
   /** Tags drift slowly and only decide a group's name. */
@@ -32,37 +35,37 @@ export const TTL = {
   listeners: 30 * 24 * 3600e3,
   /** An artist's cover art changes about as often as their discography. */
   art: 30 * 24 * 3600e3,
-  /** Play counts are the whole point of the map being current. */
-  top: 6 * 3600e3,
-  /**
-   * Which weeks Last.fm has charts for. It grows by one entry a week, so a
-   * day-old copy is wrong only about the week currently in progress.
-   */
-  charts: 24 * 3600e3,
-  /**
-   * A weekly chart whose week has ended can never change again (TE-REQ-19),
-   * so this is "forever" in every sense that matters to a browser cache —
-   * the LRU sweep will reclaim it long before it expires.
-   */
-  chart: 10 * 365 * 24 * 3600e3,
-  /** …whereas the week in progress is still being scrobbled into. */
-  chartLive: 30 * 60e3,
-  /**
-   * A whole year, already added up out of its weeks. Derived rather than
-   * fetched, but derived from weeks that can never change again — so it is
-   * worth keeping for the same long time, and it saves re-reading and
-   * re-summing fifty-two entries to learn the same thing twice.
-   */
-  frame: 10 * 365 * 24 * 3600e3,
-  /**
-   * When an account's listening started. It can only ever move earlier by
-   * someone importing old scrobbles, and a week either way costs nothing, so
-   * a week is a fine life for it.
-   */
-  first: 7 * 24 * 3600e3,
 } as const;
 
 export type Kind = keyof typeof TTL;
+
+/**
+ * "Nothing found" is worth remembering, but not for a month: an artist with
+ * no tags or cover today may have some next week, and an empty answer is
+ * also what a bad moment at the other end looks like. A day is enough to spare a
+ * reload from asking again.
+ */
+const EMPTY_TTL = 24 * 3600e3;
+const SHORT_WHEN_EMPTY = new Set<Kind>(["who", "guess", "similar", "tags", "art", "listeners"]);
+
+const isEmpty = (value: unknown) =>
+  value === "" ||
+  value === 0 ||
+  (Array.isArray(value) && value.length === 0) ||
+  (value as { id?: string } | null)?.id === "";
+
+/** Whether an entry can still be trusted. Pure, so the policy is testable. */
+export function isFresh(
+  entry: Pick<Entry<unknown>, "kind" | "value" | "storedAt">,
+  now = Date.now(),
+): boolean {
+  const full = TTL[entry.kind] ?? 0;
+  const ttl =
+    SHORT_WHEN_EMPTY.has(entry.kind) && isEmpty(entry.value)
+      ? Math.min(full, EMPTY_TTL)
+      : full;
+  return now - entry.storedAt <= ttl;
+}
 
 export interface Entry<T> {
   key: string;
@@ -76,39 +79,21 @@ export interface Entry<T> {
 }
 
 /**
- * What a cached entry is worth keeping, highest first.
- *
- * Counting entries alone treats a 40-name similarity list and a 15 kB weekly
- * chart as the same thing, and least-recently-used alone would let one
- * account's decade of history evict the similarity data every map in this
- * browser is built on — which costs one cheap request to refetch versus three
- * hundred expensive ones. So eviction spends the cheap entries first.
+ * What a cached entry is worth keeping, highest first. Eviction spends what
+ * only enriches a map before what the map is built on.
  */
 const KEEP: Record<Kind, number> = {
-  /** The week in progress is stale within the hour anyway. */
-  chartLive: 0,
-  /** One request each, and once a year has been added up, redundant. */
-  chart: 1,
-  /** One request each, and the ones that must stay current regardless. */
-  top: 2,
-  charts: 2,
-  /** Two requests, and it saves hundreds of them. */
-  first: 5,
   /** Enrichment: a map is perfectly usable without it. */
-  art: 3,
-  tags: 4,
-  listeners: 3,
-  /** Fifty-two charts, already added up. */
-  frame: 5,
-  /** The expensive one, and the same answer for every account. */
-  similar: 6,
+  art: 0,
+  listeners: 0,
+  tags: 1,
+  /** A hundred come with one request. */
+  who: 2,
+  guess: 1,
+  /** One request each, and the same answer for every library. */
+  similar: 3,
 };
 
-/**
- * Two budgets, because entries differ in size by two orders of magnitude. A
- * single account's timeline is already ~1,100 weekly charts, so the old
- * 4,000-entry ceiling was one account away from evicting everything else.
- */
 const MAX_ENTRIES = 8000;
 const MAX_BYTES = 40 * 1024 * 1024;
 /** What to assume for entries written before sizes were recorded. */
@@ -130,7 +115,7 @@ function open(): Promise<IDBDatabase | null> {
       const db = request.result;
       // A version bump means the shape changed, so start clean rather than
       // trying to migrate cached third-party payloads.
-      if (db.objectStoreNames.contains(STORE)) db.deleteObjectStore(STORE);
+      for (const name of db.objectStoreNames) db.deleteObjectStore(name);
       const store = db.createObjectStore(STORE, { keyPath: "key" });
       store.createIndex("usedAt", "usedAt");
     };
@@ -169,14 +154,15 @@ export const stats = { hits: 0, misses: 0, writes: 0 };
 
 export async function get<T>(kind: Kind, id: string): Promise<T | null> {
   const key = keyOf(kind, id);
+  const asked = generation;
   const entry = await idb<Entry<T>>("readonly", (s) => s.get(key));
-  if (!entry || Date.now() - entry.storedAt > TTL[kind]) {
+  if (!entry || !isFresh(entry)) {
     stats.misses++;
     return null;
   }
   stats.hits++;
   // Touch in the background; a stale usedAt only costs eviction accuracy.
-  void idb("readwrite", (s) => s.put({ ...entry, usedAt: Date.now() }));
+  if (asked === generation) void idb("readwrite", (s) => s.put({ ...entry, usedAt: Date.now() }));
   return entry.value;
 }
 
@@ -195,6 +181,19 @@ export async function set<T>(kind: Kind, id: string, value: T): Promise<void> {
   );
 }
 
+let generation = 0;
+/**
+ * Which life of the cache this is. An answer asked for in an earlier one,
+ * before it was cleared, shouldn't be put back into it.
+ */
+export const era = () => generation;
+
+/** Drop everything. Which artists were looked up says what was listened to. */
+export async function clear(): Promise<void> {
+  generation++;
+  await idb("readwrite", (s) => s.clear());
+}
+
 /**
  * A rough byte count for the eviction budget. Stringifying is cheap next to
  * the request that produced the value, and being wrong by a factor of two
@@ -202,9 +201,7 @@ export async function set<T>(kind: Kind, id: string, value: T): Promise<void> {
  */
 function sizeOf(value: unknown): number {
   try {
-    return JSON.stringify(value, (_k, v) =>
-      v instanceof Map ? [...v] : v,
-    ).length;
+    return JSON.stringify(value).length;
   } catch {
     return ASSUMED_BYTES;
   }
@@ -253,7 +250,7 @@ export async function sweep(): Promise<void> {
       const now = Date.now();
       const live: Entry<unknown>[] = [];
       for (const e of entries) {
-        if (now - e.storedAt > (TTL[e.kind] ?? 0)) store.delete(e.key);
+        if (!isFresh(e, now)) store.delete(e.key);
         else live.push(e);
       }
       for (const key of evictionOrder(live)) store.delete(key);

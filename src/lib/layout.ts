@@ -325,7 +325,7 @@ function aggregate(
  *
  * Nodes and edges can be added while it is running: the map starts with
  * every artist and no edges at all, and the edges arrive over the next few
- * seconds as Last.fm answers.
+ * seconds as answers come in.
  */
 export class ForceLayout {
   readonly pos: Point[] = [];
