@@ -31,9 +31,10 @@ function answers(t: TestContext, reply: (request: Request, n: number) => Reply) 
 const seedOf = (name: string, id: string): api.Seed => ({
   name, id, tags: undefined as never, cover: "", similar: undefined as never,
 });
+const seed = (list: api.Seed[]) => api.use(api.namesFor(list));
 const near = (artist_mbid: string, name: string, score: number) => ({ artist_mbid, name, score });
 
-beforeEach(() => api.reset());
+beforeEach(() => api.use(api.namesFor()));
 
 test("an artist is recognised by who recorded their songs", async (t) => {
   const asked = answers(t, ({ url, body }) => {
@@ -47,10 +48,10 @@ test("an artist is recognised by who recorded their songs", async (t) => {
     }
     return [near("id-Kavinsky", "Kavinsky", 50), near("x", "Else", 25)];
   });
-  assert.equal(await api.identify([
+  assert.deepEqual(await api.identify([
     { name: "Justice", tracks: ["Genesis"] },
     { name: "Kavinsky", tracks: ["Nightcall"] },
-  ]), 0);
+  ]), new Set());
   assert.equal(asked.length, 1, "one request for all of them");
   assert.deepEqual(await api.similar("Justice"), [
     { name: "Kavinsky", match: 1 },
@@ -73,13 +74,13 @@ test("a duet doesn't settle who somebody is; the next song does", async (t) => {
 
 test("the listener's own name for an artist is the one used", async (t) => {
   answers(t, () => [near("ye", "Ye", 10)]);
-  api.seed([seedOf("Kanye West", "ye"), seedOf("Nas", "nas")]);
+  seed([seedOf("Kanye West", "ye"), seedOf("Nas", "nas")]);
   assert.deepEqual(await api.similar("Nas"), [{ name: "Kanye West", match: 1 }]);
 });
 
 test("artists nobody recognises have no ties, and cost no more requests", async (t) => {
   const asked = answers(t, () => []);
-  assert.equal(await api.identify([{ name: "My Neighbour", tracks: ["Demo"] }]), 0);
+  assert.deepEqual(await api.identify([{ name: "My Neighbour", tracks: ["Demo"] }]), new Set());
   assert.deepEqual(await api.similar("My Neighbour"), []);
   assert.deepEqual(await api.tags("My Neighbour"), []);
   assert.equal(asked.length, 1);
@@ -87,14 +88,14 @@ test("artists nobody recognises have no ties, and cost no more requests", async 
 
 test("artists that couldn't be asked about are counted, not forgotten", async (t) => {
   answers(t, () => new TypeError("network"));
-  assert.equal(await api.identify([
+  assert.deepEqual(await api.identify([
     { name: "Justice", tracks: ["Genesis"] },
     { name: "Air", tracks: ["Kelly"] },
-  ]), 2);
+  ]), new Set(["Justice", "Air"]));
 });
 
 test("a connection that stays down fails, rather than reading as nobody", async (t) => {
-  api.seed([seedOf("Justice", "j")]);
+  seed([seedOf("Justice", "j")]);
   const asked = answers(t, () => new TypeError("network"));
   await assert.rejects(api.similar("Justice"));
   assert.equal(asked.length, 5);
@@ -104,7 +105,7 @@ test("a connection that stays down fails, rather than reading as nobody", async 
 
 test("when everything fails, the rest gives up without waiting", async (t) => {
   const names = Array.from({ length: 100 }, (_, i) => `Artist ${i}`);
-  api.seed(names.map((name) => seedOf(name, name)));
+  seed(names.map((name) => seedOf(name, name)));
   const asked = answers(t, (_, n) => (n <= 200 ? new TypeError("network") : []));
   const results = await Promise.allSettled(names.map((n) => api.similar(n)));
   assert.ok(results.every((r) => r.status === "rejected"));
@@ -116,21 +117,21 @@ test("when everything fails, the rest gives up without waiting", async (t) => {
 });
 
 test("being told to slow down is waited out", async (t) => {
-  api.seed([seedOf("Justice", "j")]);
+  seed([seedOf("Justice", "j")]);
   const asked = answers(t, (_, n) => (n < 3 ? 429 : [near("a", "Air", 1)]));
   assert.equal((await api.similar("Justice")).length, 1);
   assert.equal(asked.length, 3);
 });
 
 test("a refusal is not asked again", async (t) => {
-  api.seed([seedOf("Justice", "j")]);
+  seed([seedOf("Justice", "j")]);
   const asked = answers(t, () => 401);
   await assert.rejects(api.similar("Justice"), { status: 401 });
   assert.equal(asked.length, 1);
 });
 
 test("many artists' styles are one request, and jokes aren't styles", async (t) => {
-  api.seed([seedOf("Justice", "j"), seedOf("Air", "a"), seedOf("Nobody", "n")]);
+  seed([seedOf("Justice", "j"), seedOf("Air", "a"), seedOf("Nobody", "n")]);
   const tag = (tag: string, count: number, genre = true) => ({
     tag, count, ...(genre ? { genre_mbid: "g" } : {}),
   });
@@ -169,4 +170,43 @@ test("a search puts the namesake people listen to first", async (t) => {
         })),
   );
   assert.deepEqual(await api.searchArtists("just"), ["Justice", "Just Jack"]);
+});
+
+test("an artist reached by name is the one of that name, however unknown", async (t) => {
+  // Thirty better known artists with "Man" in their name.
+  const others = Array.from({ length: 30 }, (_, i) => ({ id: `o${i}`, name: `Man ${i}` }));
+  const asked = answers(t, ({ url, body }) => {
+    if (url.includes("musicbrainz")) return { artists: [...others, { id: "man", name: "Man" }] };
+    if (url.includes("popularity")) {
+      return body.artist_mbids.map((id: string) => ({
+        artist_mbid: id, total_user_count: id === "man" ? 30 : 5000,
+      }));
+    }
+    return [near("x", "Else", 1)];
+  });
+  assert.equal((await api.similar("Man", { urgent: true })).length, 1);
+  assert.deepEqual(asked.at(-1)!.body[0].artist_mbids, ["man"]);
+});
+
+test("a name isn't settled while nobody can say who is best known", async (t) => {
+  answers(t, ({ url }) =>
+    url.includes("musicbrainz") ? { artists: [{ id: "1", name: "Nirvana" }] } : 401,
+  );
+  await assert.rejects(api.similar("Nirvana", { urgent: true }));
+});
+
+test("a namesake of one of the listener's artists isn't taken for them", async (t) => {
+  answers(t, () => [near("other", "Air", 10), near("b", "Else", 5)]);
+  seed([seedOf("Justice", "j"), seedOf("Air", "a")]);
+  assert.deepEqual((await api.similar("Justice")).map((n) => n.name), ["Else"]);
+});
+
+test("each library keeps its own names", async (t) => {
+  answers(t, () => [near("ye", "Ye", 10)]);
+  const one = api.namesFor([seedOf("Nas", "nas"), seedOf("Kanye West", "ye")]);
+  api.use(one);
+  api.use(api.namesFor([seedOf("Nas", "nas")]));
+  assert.equal((await api.similar("Nas"))[0].name, "Ye");
+  api.use(one);
+  assert.equal((await api.similar("Nas"))[0].name, "Kanye West");
 });

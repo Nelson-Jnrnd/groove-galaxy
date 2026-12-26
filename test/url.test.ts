@@ -66,8 +66,8 @@ test("a windowed caption never implies lifetime plays (TP-REQ-21)", () => {
 test("the floor comes down for a light listener, but never to one play", () => {
   const heavy = Array.from({ length: 200 }, (_, i) => 400 - i);
   assert.equal(playFloor("overall", heavy), 25);
-  const light = Array.from({ length: 60 }, (_, i) => 60 - i);
-  assert.equal(playFloor("overall", light), 21); // which leaves forty of them
+  const light = Array.from({ length: 110 }, (_, i) => 110 - i);
+  assert.equal(playFloor("overall", light), 11); // which leaves a hundred of them
   assert.equal(playFloor("overall", [9, 4, 1]), 2);
   assert.equal(playFloor("7day", heavy), 2);
 });

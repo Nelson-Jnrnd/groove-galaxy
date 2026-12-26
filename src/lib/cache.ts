@@ -24,7 +24,9 @@ const STORE = "lookups";
 /** How long each kind of entry stays trustworthy. */
 export const TTL = {
   /** Which artist a name means. */
-  who: 90 * 24 * 3600e3,
+  who: 30 * 24 * 3600e3,
+  /** The same, going by nothing but the name. */
+  guess: 30 * 24 * 3600e3,
   /** Who sounds like whom barely moves, and is the expensive thing to fetch. */
   similar: 30 * 24 * 3600e3,
   /** Tags drift slowly and only decide a group's name. */
@@ -44,7 +46,7 @@ export type Kind = keyof typeof TTL;
  * reload from asking again.
  */
 const EMPTY_TTL = 24 * 3600e3;
-const SHORT_WHEN_EMPTY = new Set<Kind>(["who", "similar", "tags", "art", "listeners"]);
+const SHORT_WHEN_EMPTY = new Set<Kind>(["who", "guess", "similar", "tags", "art", "listeners"]);
 
 const isEmpty = (value: unknown) =>
   value === "" ||
@@ -87,6 +89,7 @@ const KEEP: Record<Kind, number> = {
   tags: 1,
   /** A hundred come with one request. */
   who: 2,
+  guess: 1,
   /** One request each, and the same answer for every library. */
   similar: 3,
 };
@@ -175,6 +178,19 @@ export async function set<T>(kind: Kind, id: string, value: T): Promise<void> {
       bytes: sizeOf(value),
     }),
   );
+}
+
+let generation = 0;
+/**
+ * Which life of the cache this is. An answer asked for in an earlier one,
+ * before it was cleared, shouldn't be put back into it.
+ */
+export const era = () => generation;
+
+/** Drop everything. Which artists were looked up says what was listened to. */
+export async function clear(): Promise<void> {
+  generation++;
+  await idb("readwrite", (s) => s.clear());
 }
 
 /**

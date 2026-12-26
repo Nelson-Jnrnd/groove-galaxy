@@ -5,6 +5,7 @@
  * columns rather than as objects, because fifteen years of listening is a
  * few hundred thousand of them and all of it is read on every map.
  */
+import { norm } from "./names.ts";
 import type { Period } from "./period.ts";
 
 export interface Library {
@@ -36,6 +37,7 @@ export interface Play {
 
 /** Collects plays in any order and packs them into a library. */
 export class LibraryBuilder {
+  private readonly artists: string[] = [];
   private readonly artistIds = new Map<string, number>();
   private readonly trackIds = new Map<string, number>();
   private readonly tracks: string[] = [];
@@ -43,13 +45,13 @@ export class LibraryBuilder {
   private readonly at: number[] = [];
   private readonly track: number[] = [];
 
-  get size() {
-    return this.at.length;
-  }
-
   add({ at, artist, track }: Play) {
-    let a = this.artistIds.get(artist);
-    if (a === undefined) this.artistIds.set(artist, (a = this.artistIds.size));
+    // Artists change how they write their name: Charli XCX, Charli xcx.
+    let a = this.artistIds.get(norm(artist));
+    if (a === undefined) {
+      this.artistIds.set(norm(artist), (a = this.artists.length));
+      this.artists.push(artist);
+    }
     const key = `${a}\n${track}`;
     let t = this.trackIds.get(key);
     if (t === undefined) {
@@ -66,7 +68,7 @@ export class LibraryBuilder {
       (i, j) => this.at[i] - this.at[j],
     );
     return {
-      artists: [...this.artistIds.keys()],
+      artists: this.artists,
       tracks: this.tracks,
       trackArtist: Uint32Array.from(this.owners),
       at: Uint32Array.from(order, (i) => this.at[i]),

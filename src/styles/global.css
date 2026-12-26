@@ -1428,7 +1428,14 @@ p { margin: 0; }
 /* Small screens: the timeline's own lines give way to the map, and the page
    scrolls rather than squeezing it. */
 @media (max-width: 44rem), (max-height: 30rem) {
-  .timeline__summary { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .timeline__summary {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* Fades out where there is more to scroll to. */
+    padding-right: 3rem;
+    mask-image: linear-gradient(90deg, #000 calc(100% - 3rem), transparent);
+  }
   .timeline__fact { flex: 0 0 auto; max-width: none; }
   .timeline:has(.timeline__summary:not(:empty)) .timeline__status { display: none; }
   .app:has(.timeline:not([hidden])) { height: auto; min-height: calc(100dvh - 3.25rem); }

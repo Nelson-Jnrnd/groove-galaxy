@@ -4,6 +4,8 @@
  * The file is read right here and stays here. What the page knows about it
  * is in lib/library.ts; how the file is read, in lib/spotify.ts.
  */
+import { isMappable } from "../lib/build.ts";
+import * as cache from "../lib/cache.ts";
 import { dayLabel } from "../lib/history.ts";
 import {
   deleteMine,
@@ -38,10 +40,13 @@ export function wireImporter(host: ImporterHost) {
   const own = $<HTMLDivElement>("import-own");
   const ownText = $<HTMLParagraphElement>("import-own-text");
   const removeBtn = $<HTMLButtonElement>("import-delete");
+  const choice = $<HTMLParagraphElement>("import-choice");
   const switchBtn = $<HTMLButtonElement>("import-switch");
 
   let shown: LibraryId = "example";
   let busy = false;
+  /** A history that would replace a longer one, waiting for a yes. */
+  let pending: Library | null = null;
   /** Whether this history will still be here after the page is closed. */
   let kept = true;
 
@@ -63,8 +68,12 @@ export function wireImporter(host: ImporterHost) {
   }
 
   function open() {
-    error.hidden = true;
-    status.hidden = true;
+    if (!busy) {
+      error.hidden = true;
+      status.hidden = true;
+    }
+    choice.hidden = true;
+    pending = null;
     refresh();
     if (!dialog.open) dialog.showModal();
   }
@@ -96,6 +105,8 @@ export function wireImporter(host: ImporterHost) {
         return;
       }
     }
+    // Which artists were looked up says as much as the history did.
+    await cache.clear();
     dialog.close();
     host.onDeleted();
     refresh();
@@ -105,6 +116,8 @@ export function wireImporter(host: ImporterHost) {
     status.hidden = true;
     error.hidden = false;
     error.textContent = message;
+    // The import went on after the dialog was closed; its answer still counts.
+    if (!dialog.open) dialog.showModal();
   }
 
   async function take(files: File[]) {
@@ -112,15 +125,31 @@ export function wireImporter(host: ImporterHost) {
     busy = true;
     input.disabled = true;
     error.hidden = true;
+    choice.hidden = true;
+    pending = null;
     status.hidden = false;
     status.textContent = "Reading the file…";
     try {
       const library = await importFiles(files, (done, total) => {
         if (total > 1) status.textContent = `Reading the file: part ${Math.min(done + 1, total)} of ${total}…`;
       });
-      kept = await saveMine(library);
-      dialog.close();
-      host.onImported(library);
+      if (!isMappable(library)) {
+        throw new ImportError(
+          `This history has ${plural(library.at.length, "play")} in it, which is too little for a map. ` +
+            "It takes at least three artists played more than once.",
+        );
+      }
+      const mine = host.mine();
+      if (mine && library.at.length < mine.at.length) {
+        pending = library;
+        status.textContent =
+          `This file has ${plural(library.at.length, "play")}. The history you have here has ` +
+          `${mine.at.length.toLocaleString("en-US")}, and would be replaced.`;
+        choice.hidden = false;
+        if (!dialog.open) dialog.showModal();
+        return;
+      }
+      await adopt(library);
     } catch (err) {
       fail(
         err instanceof ImportError
@@ -133,6 +162,21 @@ export function wireImporter(host: ImporterHost) {
       input.value = ""; // so that choosing the same file again counts
     }
   }
+
+  async function adopt(library: Library) {
+    kept = await saveMine(library);
+    dialog.close();
+    host.onImported(library);
+  }
+
+  $("import-replace").addEventListener("click", () => {
+    if (pending) void adopt(pending);
+  });
+  $("import-keep").addEventListener("click", () => {
+    pending = null;
+    choice.hidden = true;
+    status.hidden = true;
+  });
 
   input.addEventListener("change", () => void take([...(input.files ?? [])]));
 

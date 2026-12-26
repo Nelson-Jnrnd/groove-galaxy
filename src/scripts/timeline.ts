@@ -82,6 +82,8 @@ export interface TimelineHost {
   /** The listening to show, which may still have to be fetched. */
   library: () => Promise<Library>;
   title: string;
+  /** Some artists, or all of them, couldn't be looked up. */
+  onIncomplete: (failed: number, total: number) => void;
   /** True once the visitor has moved on and this timeline is history. */
   stale: () => boolean;
   /** Aborted when the visitor leaves before the timeline is on screen. */
@@ -295,7 +297,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   const tracksOf = topTracks(library);
   const position = new Map(library.artists.map((name, i) => [name, i]));
   const known = names.map((name) => ({ name, tracks: tracksOf(position.get(name)!) }));
-  const { pairs, failed } = await gatherSimilarity(known, (done, total) => {
+  const { pairs, unasked } = await gatherSimilarity(known, (done, total) => {
     if (!gone() && status) {
       status.textContent = `Reading who sounds like whom — ${done} of ${total}`;
     }
@@ -304,6 +306,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
 
   const edges = prune(artists, pairs);
   attachNeighbours(artists, pairs);
+  for (const i of unasked) artists[i].unasked = true;
   const clusters: Cluster[] = group(artists, adjacency(artists.length, edges));
 
   /* ── 3. the map, driven by frames rather than by a simulation ──────── */
@@ -343,6 +346,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   view.setClusters(clusters);
   view.setEdges(edges, artists.length, artists.length);
   host.adopt(view, selected);
+  if (unasked.size) host.onIncomplete(unasked.size, artists.length);
 
   /** The stable geography every frame is drawn on (§20). */
   let base: Point[] = artists.map((a) => ({ x: a.x, y: a.y }));
@@ -570,7 +574,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
           ? ""
           : ` (${Math.round(c.previousShare * 100)}% → ${Math.round(c.share * 100)}%)`;
       line(
-        `Largest group: ${c.label} · ${Math.round(c.share * 100)}% of listening${before}`,
+        `Largest group: ${c.label.replace(/ · \d+%$/, "")} · ${Math.round(c.share * 100)}% of listening${before}`,
       );
       // §45 — the group keeps its name; only its core changes year to year.
       if (c.core.length) line(`${frame.label} core: ${c.core.join(", ")}`, "timeline__fact timeline__fact--quiet");
@@ -728,9 +732,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
 
   function setLoadedStatus() {
     if (!status) return;
-    status.textContent =
-      plural(ids.length, unit) +
-      (failed ? ` · ${plural(failed, "artist")} not looked up` : "");
+    status.textContent = plural(ids.length, unit);
   }
   setLoadedStatus();
 }

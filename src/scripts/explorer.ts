@@ -454,7 +454,6 @@ export function startExplorer(host: ExplorerHost): Explorer {
   let labelHits: { tag: string; angle: number; halfWidth: number; radius: number }[] = [];
 
   const images = new Map<string, HTMLImageElement>();
-  /** Whose picture is held at the size the middle of the view needs. */
 
   if (shell) shell.hidden = false;
   if (canvas) canvas.hidden = false;

@@ -148,18 +148,28 @@ export async function start(): Promise<void> {
 
   /** The visitor's own history, once they have imported one. */
   let mine: Library | null = await loadMine();
-  /** The library the artist lookups currently speak the names of. */
-  let named: Library | null = null;
+  /** The library on screen. */
+  let drawn: Library | null = null;
+  /** What each library calls its artists, for the lookups. */
+  const names = new WeakMap<Library, api.Names>();
   const parse = (search: string) => parseView(search, mine !== null);
 
+  function speak(library: Library | null) {
+    if (library) api.use(names.get(library)!);
+  }
+
+  /** The library being drawn, until it is on screen or given up on. */
+  let incoming: Library | null = null;
+
   /** The plays behind a view, with the lookups set to its artists' names. */
-  async function libraryOf(id: LibraryId): Promise<Library> {
+  async function libraryOf(id: LibraryId, stale: () => boolean): Promise<Library> {
     const example = id === "example" || !mine ? await loadExample(stage.dataset.example!) : null;
     const library = example?.library ?? mine!;
-    if (named !== library) {
-      named = library;
-      api.reset();
-      if (example) api.seed(example.seeds);
+    if (!names.has(library)) names.set(library, api.namesFor(example?.seeds));
+    // Too late means that another map is up, with names of its own.
+    if (!stale()) {
+      speak(library);
+      incoming = library;
     }
     return library;
   }
@@ -188,6 +198,7 @@ export async function start(): Promise<void> {
     loading.abort();
     loading = null;
     generation++;
+    speak(drawn);
     delete stage.dataset.busy;
     current?.restoreStatus();
   }
@@ -239,6 +250,7 @@ export async function start(): Promise<void> {
     stage.dataset.state = "empty";
     delete stage.dataset.busy;
     veil.hidden = false;
+    setCaption("");
     veilText.textContent = message;
     veilSub.hidden = !detail;
     if (detail) veilSub.textContent = detail;
@@ -266,14 +278,24 @@ export async function start(): Promise<void> {
         explore: null,
       };
       // Importing again leaves the address as it was, with a new map behind it.
-      if (showing && sameView(showing, next)) reload(next);
-      else go(next);
+      if (showing && sameView(showing, next)) {
+        history.replaceState(null, "", address(next));
+        reload(next);
+      } else go(next);
     },
     onDeleted() {
       mine = null;
+      // Whatever was still being looked up for it stops at the name.
+      if (wanted.library === "mine") api.use(api.namesFor());
       const next: ViewState = { ...wanted, library: "example", mode: "map", frame: null, explore: null };
       if (wanted.library === "mine") {
         history.replaceState(null, "", address(next));
+        // Gone means gone, also from the screen while the example loads.
+        closeExplorer();
+        current?.destroy();
+        current = null;
+        showing = null;
+        drawn = null;
         reload(next);
       } else syncControls(wanted);
     },
@@ -390,6 +412,7 @@ export async function start(): Promise<void> {
       showing?.library === state.library ? (old?.selection?.name ?? null) : null;
     current = view;
     showing = state;
+    drawn = incoming;
     delete stage.dataset.busy;
     stage.dataset.state = "ready";
     veil.hidden = true;
@@ -413,6 +436,7 @@ export async function start(): Promise<void> {
     { again = true }: { again?: boolean } = {},
   ) {
     loading = null;
+    speak(drawn);
     if (current && showing) {
       // The exploration that was open closed when the load began.
       showing = { ...showing, explore: null };
@@ -476,6 +500,7 @@ export async function start(): Promise<void> {
       setCaption(`Loading ${describeView(state)}…`);
     } else {
       veilText.textContent = "Drawing the map…";
+      setCaption("");
       veilSub.hidden = true;
       veil.hidden = false;
       retryLoad.hidden = true;
@@ -517,20 +542,14 @@ export async function start(): Promise<void> {
         if (!stale()) built?.setClusters(clusters);
       },
     };
-    libraryOf(state.library)
+    libraryOf(state.library, stale)
       .then((library) =>
         stale() ? 0 : build(library, TITLES[state.library], state.period, events),
       )
       .then((failed) => {
         if (stale()) return;
         built?.finish(failed);
-        if (failed) {
-          showNotice(
-            `${plural(failed, "artist")} couldn't be looked up, so the map is missing some of its ties.`,
-            "Try again",
-            () => render(wanted),
-          );
-        }
+        if (failed) incomplete(failed, built?.count ?? 0);
         // A shared exploration link builds the Galaxy first, then opens the
         // System it names on top of it (§17).
         if (state.explore && wanted.explore === state.explore) syncExplore(state);
@@ -554,6 +573,17 @@ export async function start(): Promise<void> {
       });
   }
 
+  /** The map is up, but some of what it is built on never came. */
+  function incomplete(failed: number, total: number) {
+    showNotice(
+      failed < total
+        ? `${plural(failed, "artist")} couldn't be looked up, so the map is missing some of its ties.`
+        : "ListenBrainz isn't answering, so nothing on this map is placed by who sounds alike.",
+      "Try again",
+      () => render(wanted),
+    );
+  }
+
   /** The historical machinery, fetched only when somebody asks for it. */
   function renderTimeline(
     state: ViewState,
@@ -568,7 +598,8 @@ export async function start(): Promise<void> {
           canvas,
           veil,
           state,
-          library: () => libraryOf(state.library),
+          library: () => libraryOf(state.library, stale),
+          onIncomplete: incomplete,
           title: TITLES[state.library],
           stale,
           signal,
@@ -2102,7 +2133,7 @@ function boot(
     const nearHead = el(
       "p",
       "detail__near-head",
-      a.similar.length ? "Closest on this map" : "Nothing close on this map",
+      a.similar.length ? "Closest on this map" : a.unasked ? "Not looked up" : "Nothing close on this map",
     );
     body.append(nearHead);
 
@@ -2150,7 +2181,9 @@ function boot(
         el(
           "p",
           "detail__why",
-          "Nothing else here is strongly tied to this artist, so the bubble drifted to the edge rather than joining a group.",
+          a.unasked
+            ? "Who sounds like this artist couldn't be looked up."
+            : "Nothing else here is strongly tied to this artist, so the bubble drifted to the edge rather than joining a group.",
         ),
       );
     }
@@ -2177,9 +2210,11 @@ function boot(
       const li = document.createElement("li");
       const btn = document.createElement("button");
       btn.type = "button";
+      btn.tabIndex = -1;
       btn.setAttribute("aria-pressed", "false");
       btn.textContent = `${a.name}, ${playsLabel(a)}${groupPhrase(a)}`;
       btn.addEventListener("focus", () => {
+        tabStop(btn);
         focused = a;
         flyToArtist(a);
         draw();
@@ -2201,6 +2236,38 @@ function boot(
       frag.append(li);
     }
     a11yList.append(frag);
+    a11yList.addEventListener("keydown", (e) => {
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const order = shownButtons();
+      const at = order.indexOf(document.activeElement as HTMLButtonElement);
+      const to = {
+        ArrowDown: at + 1,
+        ArrowRight: at + 1,
+        ArrowUp: at - 1,
+        ArrowLeft: at - 1,
+        Home: 0,
+        End: order.length - 1,
+      }[e.key];
+      if (at === -1 || to === undefined) return;
+      e.preventDefault();
+      e.stopPropagation();
+      order[clamp(to, 0, order.length - 1)].focus();
+    }, { signal });
+    tabStop(shownButtons()[0]);
+  }
+
+  /** The list in the order it is read, without artists missing this year. */
+  function shownButtons() {
+    return [...a11yList.querySelectorAll<HTMLButtonElement>("li:not([hidden]) > button")];
+  }
+
+  /**
+   * The list is one stop for the Tab key and arrows move inside it, or
+   * everything after it would be three hundred presses away.
+   */
+  function tabStop(btn?: HTMLButtonElement) {
+    a11yList.querySelector('[tabindex="0"]')?.setAttribute("tabindex", "-1");
+    if (btn) btn.tabIndex = 0;
   }
 
   /**
@@ -2233,6 +2300,9 @@ function boot(
       const item = btn.parentElement;
       if (item) item.hidden = a.r <= 0;
     }
+    if (!a11yList.querySelector('li:not([hidden]) > [tabindex="0"]')) {
+      tabStop(shownButtons()[0]);
+    }
   }
 
   function syncA11y() {
@@ -2258,15 +2328,16 @@ function boot(
     signal,
     local: (query) =>
       artists
-        .filter((a) => a.r > 0 && fold(a.name).includes(query))
+        .filter((a) => fold(a.name).includes(query))
         .sort((a, b) => {
           const ax = fold(a.name).startsWith(query) ? 0 : 1;
           const bx = fold(b.name).startsWith(query) ? 0 : 1;
-          return ax - bx || b.plays - a.plays;
+          return Number(b.r > 0) - Number(a.r > 0) || ax - bx || b.plays - a.plays;
         })
         .map((a) => ({
           name: a.name,
-          note: playsLabel(a),
+          // In the timeline, an artist can be missing from the shown year.
+          note: a.r > 0 ? playsLabel(a) : "not played then",
           color: colorOf(a),
           run: (byKeyboard) => {
             selected = null;
@@ -2988,7 +3059,7 @@ function boot(
     finish(failed) {
       const cached = cache.summary();
       setStatus(
-        plural(artists.length, "artist") +
+        `${meta.title} · ${plural(artists.length, "artist")}` +
           (failed ? ` · ${failed} not looked up` : "") +
           (cached ? ` · ${cached}` : ""),
       );

@@ -134,6 +134,7 @@ test("what can't be used is refused with a reason", async () => {
   await refuses([json("Playlist1.json", { playlists: [] })], /aren't a listening history/);
   await refuses([new File(["[{"], "endsong_0.json")], /endsong_0\.json is damaged/);
   await refuses([json("a.json", [extended("2024-01-01T10:00:00Z", null, null)])], /no music/);
+  await refuses([new File(["not a zip"], "my_spotify_data.zip")], /archive is damaged/);
   const whole = zip([["endsong_0.json", "[]"]]);
   await refuses([new File([whole.slice(0, 60)], "cut.zip")], /cut short/);
 });

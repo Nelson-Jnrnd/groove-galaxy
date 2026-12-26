@@ -143,7 +143,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             Colours mark groups the similarity data fell into on its own. Each
             name is the genre most distinctive to that group's artists — a
             description of what landed there, not a label anything was sorted
-            by. Pick one to zoom into that region and see the artists sitting
+            by. A percentage says how much of the group it fits, when that is
+            less than most of it. Pick one to zoom into that region and see the artists sitting
             just beyond it.
           </p>
         </div>
@@ -162,7 +163,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
         <p class="sr-only">
           A spatial map of artists. Bubbles sit near the artists they are
           similar to; the horizontal and vertical directions carry no meaning
-          on their own. Moving through this list pans the map to each artist
+          on their own. The arrow keys move through this list, which pans the map to each artist
           in turn; activating one opens its details. Searching by name is
           usually quicker — the search box is just before this list.
         </p>
@@ -336,6 +337,10 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
               <span class="import__hint">or drop it here. The .json files inside it work too.</span>
             </label>
             <p class="import__status" id="import-status" role="status" hidden></p>
+            <p class="import__own-actions" id="import-choice" hidden>
+              <button type="button" class="import__btn" id="import-replace">Replace it</button>
+              <button type="button" class="import__btn" id="import-keep">Keep what I have</button>
+            </p>
             <p class="import__error" id="import-error" role="alert" hidden></p>
           </li>
         </ol>
@@ -345,7 +350,9 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
           in it, only the artists, the songs and when you played them are
           kept, in this browser. To find out who sounds like whom, the names
           of your most played artists and a few of their songs are looked up
-          on ListenBrainz, without saying who is asking.
+          on ListenBrainz, and their covers in the Cover Art Archive. Names
+          you search for go to MusicBrainz. None of them are told who is
+          asking.
         </p>
       </div>
     </dialog>

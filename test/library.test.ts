@@ -44,3 +44,11 @@ test("two artists with a song of the same name stay apart", () => {
   ]);
   assert.equal(topArtists(lib, "overall").total, 2);
 });
+
+test("an artist who changed how they write their name is still one artist", () => {
+  const lib = libraryOf([
+    ["2020-01-01T00:00:00Z", "Charli XCX"],
+    ["2024-01-02T00:00:00Z", "Charli xcx"],
+  ]);
+  assert.deepEqual(topArtists(lib, "overall").artists.map((a) => a.plays), [2]);
+});

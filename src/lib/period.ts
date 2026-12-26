@@ -104,7 +104,7 @@ export function periodInfo(period: Period): PeriodInfo {
 }
 
 /** Enough bubbles for a map to have a shape. */
-const ENOUGH = 40;
+const ENOUGH = 100;
 
 /**
  * The fewest plays that earn a bubble. A light listener, or a file with one
@@ -134,13 +134,13 @@ export function describePeriod(
   const count = shown.toLocaleString("en-US");
   if (period === "overall") {
     return (
-      `The ${count} most played artists (minimum ${floor} plays), out of ` +
+      `The ${count} most played artists (${floor} plays or more), out of ` +
       `${total.toLocaleString("en-US")} in the whole history, which runs until ${until}.`
     );
   }
   return (
     `${count} artists played during ${info.phrase} of the history, up to ` +
-    `${until} (minimum ${floor} plays in that window). Bubble size is plays ` +
+    `${until} (${floor} plays or more in that window). Bubble size is plays ` +
     `in ${info.phrase}, not lifetime plays.`
   );
 }

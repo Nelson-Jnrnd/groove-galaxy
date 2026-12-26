@@ -129,6 +129,8 @@ export async function importFiles(
         );
       });
       parts.push(...entries.filter((e) => isHistoryFile(e.name)));
+    } else if (/\.zip$/i.test(file.name)) {
+      throw new ImportError("The archive is damaged. Try downloading it from Spotify again.");
     } else if (/\.json$/i.test(file.name)) {
       parts.push({ name: file.name, text: () => file.text() });
     }

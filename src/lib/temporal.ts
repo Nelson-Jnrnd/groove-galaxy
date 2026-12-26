@@ -337,9 +337,6 @@ export function summarise(
       const before = playsIn(a, previousFrameId);
       if (now > 0 && before > 0) retained++;
       if (now > 0 && before === 0) {
-        // "New" only within the range on screen; whether it is the listener's
-        // literal first ever scrobble is a claim this data cannot support
-        // (§39), so callers word it as a first chart appearance.
         if (a.firstSeen === frame.id) newThisFrame.push(a.name);
         else returning.push(a.name);
       }

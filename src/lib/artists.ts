@@ -95,6 +95,8 @@ const TIMEOUT_MS = 20000;
 
 /** How often one question is asked before giving up on it. */
 const TRIES = 5;
+/** …and when somebody is watching it happen. */
+const URGENT_TRIES = 3;
 /**
  * Attempts that have failed in a row, over all requests. ListenBrainz has
  * bad seconds, which are worth waiting out. After this many it is down, or
@@ -102,7 +104,7 @@ const TRIES = 5;
  * at their own pace.
  */
 let misses = 0;
-const DOWN = 48;
+const DOWN = 32;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -133,7 +135,7 @@ async function once(url: string, body?: unknown): Promise<Response> {
  * throws. It is never turned into an empty answer, because that would be
  * cached as one and outlive the bad moment by a month.
  */
-async function ask(url: string, body?: unknown): Promise<unknown> {
+async function ask(url: string, tries: number, body?: unknown): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
@@ -142,7 +144,7 @@ async function ask(url: string, body?: unknown): Promise<unknown> {
       // A dropped connection is usually over by the next try. A timeout has
       // already cost twenty seconds, so it only gets one more.
       const timedOut = err instanceof Error && err.name === "AbortError";
-      if (++misses > DOWN || attempt + 1 >= (timedOut ? 2 : TRIES)) throw err;
+      if (++misses > DOWN || attempt + 1 >= (timedOut ? 2 : tries)) throw err;
       await sleep(500 * 2 ** attempt);
       continue;
     }
@@ -161,7 +163,7 @@ async function ask(url: string, body?: unknown): Promise<unknown> {
       await sleep(Math.min(wait, 12) * 1000 + 250);
       continue;
     }
-    if (res.status >= 500 && ++misses <= DOWN && attempt + 1 < TRIES) {
+    if (res.status >= 500 && ++misses <= DOWN && attempt + 1 < tries) {
       await sleep(500 * 2 ** attempt);
       continue;
     }
@@ -170,7 +172,7 @@ async function ask(url: string, body?: unknown): Promise<unknown> {
 }
 
 const call = (url: string, priority: Priority, body?: unknown) =>
-  schedule(() => ask(url, body), priority);
+  schedule(() => ask(url, priority === "urgent" ? URGENT_TRIES : TRIES, body), priority);
 
 /** MusicBrainz allows one request a second, so these wait in line. */
 let musicBrainzTurn: Promise<unknown> = Promise.resolve();
@@ -223,10 +225,11 @@ async function cached<T>(
   id: string,
   fetcher: () => Promise<T>,
 ): Promise<T> {
+  const era = cache.era();
   const hit = await cache.get<T>(kind, id);
   if (hit !== null) return hit;
   const value = await fetcher();
-  void cache.set(kind, id, value);
+  if (era === cache.era()) void cache.set(kind, id, value);
   return value;
 }
 
@@ -244,24 +247,39 @@ interface Identity {
   recording: string;
 }
 
-const identities = new Map<string, Identity>();
+/** What one library's names mean. Two libraries never share one. */
+export interface Names {
+  identities: Map<string, Identity>;
+  own: Map<string, string>;
+  seeded: Map<string, Seed>;
+}
+
+let { identities, own: ownNames, seeded } = namesFor();
+
 /**
  * The listener's own name for an artist wins over the one on file. Spotify
  * says Kanye West where MusicBrainz says Ye, and to the map they have to be
- * the same artist.
+ * the same artist. That is what `own` holds, by id. `seeds` are answers that
+ * ship with the page, so that the example needs no network.
  */
-const ownNames = new Map<string, string>();
+export function namesFor(seeds: Seed[] = []): Names {
+  const names: Names = { identities: new Map(), own: new Map(), seeded: new Map() };
+  for (const artist of seeds) {
+    names.seeded.set(artist.id, artist);
+    names.identities.set(norm(artist.name), { id: artist.id, recording: "" });
+    names.own.set(artist.id, artist.name);
+  }
+  return names;
+}
+
+/** Speak the names of another library from here on. */
+export function use(names: Names) {
+  ({ identities, own: ownNames, seeded } = names);
+}
 
 function remember(name: string, identity: Identity) {
   identities.set(norm(name), identity);
   if (!ownNames.has(identity.id)) ownNames.set(identity.id, name);
-}
-
-/** Forget whose names these are, before another library is drawn. */
-export function reset() {
-  identities.clear();
-  ownNames.clear();
-  seeded.clear();
 }
 
 const LOOKUP_BATCH = 100;
@@ -274,9 +292,10 @@ const LOOKUP_BATCH = 100;
  * one artist, under exactly that name; anything less makes the artist's next
  * track worth a try. Artists nobody recognises stay on the map without ties.
  *
- * The answer is how many couldn't be asked about, for want of a connection.
+ * The answer is who couldn't be asked about, for want of a connection.
  */
-export async function identify(list: Known[]): Promise<number> {
+export async function identify(list: Known[]): Promise<Set<string>> {
+  const era = cache.era();
   const unknown: Known[] = [];
   await Promise.all(
     list.map(async (artist) => {
@@ -298,6 +317,7 @@ export async function identify(list: Known[]): Promise<number> {
     for (let i = 0; i < open.length; i += LOOKUP_BATCH) {
       batches.push(open.slice(i, i + LOOKUP_BATCH));
     }
+    let answered = !batches.length;
     await Promise.all(
       batches.map(async (batch) => {
         const answer = await call(
@@ -307,7 +327,10 @@ export async function identify(list: Known[]): Promise<number> {
             artist_credit_name: a.name,
             recording_name: a.tracks[round],
           })),
-        ).catch(() => {
+        ).then((rows) => {
+          answered = true;
+          return rows;
+        }, () => {
           for (const artist of batch) unasked.add(artist);
           return [];
         });
@@ -318,14 +341,16 @@ export async function identify(list: Known[]): Promise<number> {
         }
       }),
     );
+    // Nobody there; asking about the next song won't change that.
+    if (!answered) break;
   }
-  let lost = 0;
+  const lost = new Set<string>();
   for (const artist of unknown) {
     const found = best.get(artist);
     if (found) remember(artist.name, found);
     // "Nobody by that name" is worth keeping too, but only if it was said.
-    if (!found && unasked.has(artist)) lost++;
-    else {
+    if (!found && unasked.has(artist)) lost.add(artist.name);
+    else if (era === cache.era()) {
       void cache.set("who", artist.name, {
         id: found?.id ?? "",
         recording: found?.recording ?? "",
@@ -351,9 +376,10 @@ async function idOf(name: string, urgent: boolean): Promise<string> {
   const known = identities.get(norm(name));
   if (known) return known.id;
   if (!urgent) return "";
-  const found = await cached<Identity>("who", name, async () => {
-    const matches = await searchByName(name, 10);
-    const same = matches.filter((m) => norm(m.name) === norm(name));
+  // Kept apart from "who": going by the name alone is a guess, and must not
+  // decide who is meant in a library that has their songs.
+  const found = await cached<Identity>("guess", name, async () => {
+    const same = (await searchByName(name)).filter((m) => norm(m.name) === norm(name));
     return { id: same[0]?.id ?? "", recording: "" };
   });
   if (found.id) identities.set(norm(name), found);
@@ -392,13 +418,17 @@ export async function similar(
   if (!id) return [];
   const list = seeded.get(id)?.similar ?? (await neighbours(id, urgent));
   const top = list[0]?.score || 1;
-  return list.map((n) => {
+  const near: SimilarArtist[] = [];
+  for (const n of list) {
     const shown = ownNames.get(n.id) ?? n.name;
-    if (!identities.has(norm(shown))) {
-      identities.set(norm(shown), { id: n.id, recording: "" });
-    }
-    return { name: shown, match: n.score / top };
-  });
+    const holder = identities.get(norm(shown));
+    if (!holder) identities.set(norm(shown), { id: n.id, recording: "" });
+    // Somebody else of the same name as an artist in the library. Everything
+    // past here goes by name, and would take them for that artist.
+    else if (holder.id !== n.id && ownNames.has(holder.id)) continue;
+    near.push({ name: shown, match: n.score / top });
+  }
+  return near;
 }
 
 const neighbours = (id: string, urgent: boolean) =>
@@ -565,7 +595,15 @@ const escapeQuery = (text: string) => text.replace(/[+\-&|!(){}[\]^"~*?:\\/]/g, 
 /** Listeners an artist needs before a search brings them up. */
 const WORTH_SUGGESTING = 50;
 
-async function searchByName(text: string, limit: number): Promise<{ id: string; name: string }[]> {
+interface Match {
+  id: string;
+  name: string;
+  /** How many people play them. */
+  users: number;
+}
+
+/** Everybody whose name fits, best known first. */
+async function searchByName(text: string): Promise<Match[]> {
   const words = escapeQuery(text.trim());
   // The last word may still be half typed.
   const query = `artist:"${words}"^4 OR artist:(${words.replace(/\s+/g, " AND ")}*)`;
@@ -577,14 +615,10 @@ async function searchByName(text: string, limit: number): Promise<{ id: string; 
     .filter((a) => a.id && a.name && !NOBODY.has(a.id));
   // MusicBrainz ranks by spelling only, which puts five unknown namesakes
   // ahead of the one that was meant.
-  const heard = await Promise.all(
-    found.map((a) => readListeners(a.id, "urgent").catch(() => 0)),
-  );
-  const users = new Map(found.map((a, i) => [a, heard[i]]));
-  found.sort((a, b) => users.get(b)! - users.get(a)!);
-  // Hardly anybody plays the rest, so there is nothing to say about them.
-  const known = found.filter((a) => users.get(a)! >= WORTH_SUGGESTING);
-  return (known.length ? known : found).slice(0, limit);
+  const heard = await Promise.all(found.map((a) => readListeners(a.id, "urgent")));
+  return found
+    .map((a, i) => ({ ...a, users: heard[i] }))
+    .sort((a, b) => b.users - a.users);
 }
 
 /**
@@ -593,7 +627,10 @@ async function searchByName(text: string, limit: number): Promise<{ id: string; 
  */
 export async function searchArtists(text: string, limit = 6): Promise<string[]> {
   const names: string[] = [];
-  for (const { id, name } of await searchByName(text, 25)) {
+  const found = await searchByName(text);
+  // Hardly anybody plays the rest, so there is nothing to say about them.
+  const known = found.filter((a) => a.users >= WORTH_SUGGESTING);
+  for (const { id, name } of known.length ? known : found) {
     const shown = ownNames.get(id) ?? name;
     // Of several namesakes, the best known is the one the name leads to.
     if (names.some((n) => norm(n) === norm(shown))) continue;
@@ -611,14 +648,4 @@ export interface Seed {
   tags: string[];
   cover: string;
   similar: Neighbour[];
-}
-
-const seeded = new Map<string, Seed>();
-
-/** The example's artists come with their answers, so it needs no network. */
-export function seed(list: Seed[]) {
-  for (const artist of list) {
-    seeded.set(artist.id, artist);
-    remember(artist.name, { id: artist.id, recording: "" });
-  }
 }

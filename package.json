@@ -1,7 +1,7 @@
 {
   "name": "groove-galaxy",
   "version": "1.0.0",
-  "description": "An explorable map of a Last.fm listening history — one bubble per artist, sized by plays, placed by data-derived similarity, over any rolling period or year by year.",
+  "description": "An explorable map of a Spotify listening history — one bubble per artist, sized by plays, placed by data-derived similarity, over any rolling period or year by year.",
   "type": "module",
   "scripts": {
     "dev": "astro dev",
