@@ -108,6 +108,8 @@ export class LastFmError extends Error {
 export const RATE_LIMITED = 29;
 /** …and for "no such user", which is a normal thing for a visitor to hit. */
 export const USER_NOT_FOUND = 6;
+/** …and, since December 2026, for a key whose owner has no Pro subscription. */
+export const PRO_REQUIRED = 33;
 /** The same number, when the thing that doesn't exist is an artist. */
 const ARTIST_NOT_FOUND = 6;
 /** "Operation failed", "service offline", "temporarily unavailable". */

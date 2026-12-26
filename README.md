@@ -200,6 +200,10 @@ still fails is a failure: it is never stored as an empty answer, so a bad
 connection can't leave a map without group names for the next month. Real
 empty answers (an artist without tags or covers) are kept for a day.
 
+Since 1 December 2026 Last.fm only answers read calls from keys whose owner
+has a Pro subscription (error 33). Without one no map can be built, and the
+page says so.
+
 A period or timeline that fails to load leaves the map on screen as it was,
 and picking the current view again while another is loading calls that other
 one off.

@@ -603,6 +603,14 @@ export function start(): void {
         "Too many maps have been built in a short space of time. Waiting a minute and trying again usually clears it.",
         state,
       );
+    } else if (err instanceof api.LastFmError && err.code === api.PRO_REQUIRED) {
+      // Nothing a visitor does can change this, so it isn't offered again.
+      failed(
+        "Last.fm is refusing this site's API key.",
+        "Since December 2026 Last.fm only answers keys whose owner has a Pro subscription. No new map can be built until this site's key has one.",
+        state,
+        { again: false },
+      );
     } else {
       failed(
         "Couldn't reach Last.fm just now.",

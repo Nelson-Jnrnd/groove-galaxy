@@ -71,6 +71,12 @@ test("an unknown account is still an error", async (t) => {
   await assert.rejects(api.topArtists("zzz", "overall", 300), { code: 6 });
 });
 
+test("a key without Pro is refused at once, with its own code", async (t) => {
+  const calls = replies(t, [{ error: 33, message: "Pro Required" }]);
+  await assert.rejects(api.similar("Justice"), { code: api.PRO_REQUIRED });
+  assert.equal(calls(), 1);
+});
+
 test("tags that don't describe music are left out", async (t) => {
   replies(t, [tagsOf("Seen Live", "indie", "favourites", "live electronic")]);
   assert.deepEqual(await api.tags("Justice"), ["indie", "live electronic"]);
