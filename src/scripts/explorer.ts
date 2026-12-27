@@ -877,6 +877,9 @@ export function startExplorer(host: ExplorerHost): Explorer {
     }
     written = written.filter((l) => l.text);
     nameHits = written;
+    for (const { of, side, always } of written) {
+      if (of && side !== undefined && !always) sides.set(of.node, side);
+    }
     for (const label of written) {
       ctx.globalAlpha = label.alpha;
       ctx.font = label.font;
@@ -923,7 +926,16 @@ export function startExplorer(host: ExplorerHost): Explorer {
     });
   }
 
-  type Name = LabelBox & { text: string; font: string; alpha: number; of?: Placed };
+  type Name = LabelBox & {
+    text: string;
+    font: string;
+    alpha: number;
+    of?: Placed;
+    /** Which side of its node: below, above, right or left. */
+    side?: number;
+  };
+  /** The side each name was last written on. */
+  const sides = new WeakMap<ExploreNode, number>();
   /** Names waiting to be written, once every node has been drawn. */
   const names: Name[] = [];
 
@@ -1041,24 +1053,35 @@ export function startExplorer(host: ExplorerHost): Explorer {
     const text = emphasised && width > 800 ? full : shorten(full);
     ctx.font = font;
     const wide = ctx.measureText(text).width;
+    // Below the node, and where there is no room above it or beside it.
+    const x = insideX(sx, wide, width);
+    const spots = [
+      { side: 0, x, y: sy + r + 6 },
+      { side: 1, x, y: sy - r - 6 - size * 1.2 },
+      ...[1, -1].map((to) => ({
+        side: to > 0 ? 2 : 3,
+        x: sx + to * (r + 6 + wide / 2),
+        y: sy - size * 0.6,
+      })),
+    ];
+    // A name that is pointed at stays where it was: one that jumped aside
+    // would leave the pointer, and the click, on nothing.
+    const [first, ...elsewhere] = !emphasised || isAnchor
+      ? spots
+      : [spots[sides.get(p.node) ?? 0]];
     names.push({
       of: p,
       text,
       font,
       alpha,
-      x: insideX(sx, wide, width),
-      y: sy + r + 6,
+      ...first,
       width: wide,
       height: size * 1.2,
-      // Above the node instead, or beside it, where there is no room below.
-      elsewhere: isAnchor ? undefined : [
-        { x: insideX(sx, wide, width), y: sy - r - 6 - size * 1.2 },
-        ...(discovery
-          ? [1, -1]
-              .map((side) => ({ x: sx + side * (r + 6 + wide / 2), y: sy - size * 0.6 }))
-              .filter(({ x }) => x === insideX(x, wide, width))
-          : []),
-      ],
+      elsewhere: isAnchor
+        ? undefined
+        : elsewhere.filter(
+            (spot) => spot.side === 1 || (discovery && spot.x === insideX(spot.x, wide, width)),
+          ),
       // Where names compete for room, the closest match keeps its own.
       priority: p.node.match ?? 0,
       always: emphasised,
