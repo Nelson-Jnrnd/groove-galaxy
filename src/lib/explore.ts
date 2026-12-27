@@ -38,6 +38,8 @@ import type { SimilarArtist } from "./artists.ts";
  */
 export interface ExploreNode {
   name: string;
+  /** Exactly who, where the name could mean somebody else too. */
+  id?: string;
   image: string;
   status: "galaxy" | "frontier" | "explored";
   /** Set only for `galaxy` nodes — the artist's id on the live map. */
@@ -59,6 +61,8 @@ export interface ExploreNode {
    * you can see in the shape of the System rather than only read in text.
    */
   tag?: string;
+  /** Their styles, leading one first, for the ones known in advance. */
+  styles?: string[];
 }
 
 /** A link from one Galaxy artist out to a candidate beyond the Galaxy. */
@@ -281,7 +285,13 @@ export function buildSystem(input: SystemInput): System {
     const match = Number.isFinite(entry.match) ? entry.match : 0;
     if (match < MIN_MATCH) continue;
     seen.add(key);
-    ranked.push(describe(name, galaxy, explored, match));
+    const { id, listeners, styles } = entry;
+    ranked.push({
+      ...describe(name, galaxy, explored, match),
+      ...(id && { id }),
+      ...(listeners && { listeners }),
+      ...(styles?.length && { styles }),
+    });
   }
   ranked.sort((a, b) => (b.match ?? 0) - (a.match ?? 0) || a.name.localeCompare(b.name));
 
@@ -335,23 +345,24 @@ export function buildSystem(input: SystemInput): System {
 
 /* ─── a genre's System ───────────────────────────────────────────────── */
 
-/** Of the artists around a genre, how many are its best known. */
-const HEADLINERS = 10;
+/** Of the artists around a genre, what share are its best known. */
+const HEADLINERS = 0.6;
 
 export interface GenreMember {
   name: string;
+  id?: string;
   /** How far people agree that they are this genre. */
   match: number;
   listeners: number;
   cover: string;
-  /** Their leading style besides this genre. */
-  style?: string;
+  /** Their styles besides this genre, leading one first. */
+  styles?: string[];
 }
 
 /**
  * A genre with its artists around it, the truest to it closest.
  *
- * `members` come best first. The first ten are names to recognise; the other
+ * `members` come best first. The first of them are names to recognise; the other
  * places go to less heard ones the genre fits best, because a start made of
  * nothing but household names leads nowhere new. `keep` is the artist the
  * visitor came from, who stays on screen if they play this at all.
@@ -365,7 +376,7 @@ export function buildGenreSystem(
   explored = new Set<string>(),
   { keep = null as string | null, limit = SYSTEM_LIMIT } = {},
 ): System {
-  const chosen = members.slice(0, Math.min(HEADLINERS, limit));
+  const chosen = members.slice(0, Math.ceil(limit * HEADLINERS));
   const rest = members
     .slice(chosen.length)
     .sort((a, b) => b.match - a.match || a.listeners - b.listeners || a.name.localeCompare(b.name));
@@ -378,14 +389,35 @@ export function buildGenreSystem(
     anchor: { name: genre, image: "", status: "frontier" },
     neighbours: chosen.map((m, i) => ({
       name: m.name,
+      ...(m.id && { id: m.id }),
       image: m.cover,
       status: explored.has(norm(m.name)) ? "explored" : "frontier",
       match: 1 - (i / Math.max(chosen.length, 1)) * 0.9,
       listeners: m.listeners || undefined,
-      tag: m.style,
+      styles: m.styles,
     })),
     overflow: [],
   };
+}
+
+/** Past this share, one style says nothing about the artists it covers. */
+const TOO_COMMON = 0.5;
+
+/**
+ * Give every node that came with its styles the one it is sorted by. That is
+ * its leading one, unless most of the System shares it: around John Coltrane
+ * everybody plays jazz, and what tells them apart is what else they play.
+ */
+export function sortByStyle(nodes: ExploreNode[]) {
+  const counts = new Map<string, number>();
+  for (const n of nodes) {
+    const first = n.styles?.[0];
+    if (first) counts.set(first, (counts.get(first) ?? 0) + 1);
+  }
+  for (const n of nodes) {
+    const [first, second] = n.styles ?? [];
+    if (first) n.tag = counts.get(first)! > nodes.length * TOO_COMMON && second ? second : first;
+  }
 }
 
 function describe(
@@ -421,6 +453,7 @@ export interface TrailEntry {
   name: string;
   /** A genre can be a stop too, in the exploration that has no Galaxy. */
   kind?: "genre" | "artist";
+  id?: string;
   status: ExploreNode["status"];
 }
 
@@ -441,6 +474,9 @@ export interface ExploreState {
 export const stopKey = (stop: Pick<TrailEntry, "name" | "kind">) =>
   stop.kind === "genre" ? `genre:${norm(stop.name)}` : norm(stop.name);
 
+const sameStop = (a: TrailEntry, b: TrailEntry) =>
+  stopKey(a) === stopKey(b) && (!a.id || !b.id || a.id === b.id);
+
 export function beginExploration(
   origin: ExploreOrigin,
   anchor: TrailEntry,
@@ -456,11 +492,10 @@ export function beginExploration(
  * breadcrumb a route rather than a log.
  */
 export function travel(state: ExploreState, to: TrailEntry): ExploreState {
-  const key = stopKey(to);
   const trail = state.trail;
-  if (trail.length && stopKey(trail[trail.length - 1]) === key) return state;
+  if (trail.length && sameStop(trail[trail.length - 1], to)) return state;
 
-  const at = trail.findIndex((e) => stopKey(e) === key);
+  const at = trail.findIndex((e) => sameStop(e, to));
   const next =
     at >= 0 ? trail.slice(0, at + 1) : [...trail, to];
   return markExplored({ ...state, trail: next });

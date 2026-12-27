@@ -39,7 +39,6 @@ export function keyIsTaken(e: KeyboardEvent): boolean {
   );
 }
 
-/** The phone layout, where panels are sheets along the bottom. */
 /** Show a cover in a panel, or a note in its place when there is none to show. */
 export function showCover(box: HTMLElement, url: string) {
   const none = () => {
@@ -54,4 +53,9 @@ export function showCover(box: HTMLElement, url: string) {
   image.src = url;
 }
 
+/** The phone layout, where panels are sheets along the bottom. */
 export const isNarrow = () => window.matchMedia("(max-width: 44rem)").matches;
+
+/** …which exploring without a Galaxy also does on a tablet held upright. */
+export const isSheet = () =>
+  isNarrow() || window.matchMedia("(max-width: 60rem) and (orientation: portrait)").matches;

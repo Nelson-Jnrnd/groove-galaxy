@@ -16,6 +16,8 @@ export interface Suggestion {
   kind?: "genre";
   /** This is what was typed, though it is spelled another way ("rnb"). */
   meant?: boolean;
+  /** Close to what was typed, but not it: only for choosing by hand. */
+  guess?: boolean;
   /** `byKeyboard` tells whether to move the focus to what this opens. */
   run: (byKeyboard: boolean) => void;
 }
@@ -31,6 +33,8 @@ export interface FinderOptions {
   /** The text changed; null once the box is empty or a choice was made. */
   onQuery?: (query: string | null) => void;
   empty: string;
+  /** Enter waits a moment for the further answers when none here is exact. */
+  patient?: boolean;
 }
 
 export interface Finder {
@@ -42,6 +46,10 @@ export interface Finder {
 }
 
 const MAX_LOCAL = 8;
+/** How long Enter waits for a better answer than the ones on hand. */
+const GUESSES = "Nothing by exactly that name. Did you mean one of these?";
+const PATIENCE_MS = 1500;
+const FAILED = "Couldn't look further just now. Press Enter to try again.";
 /** How long to wait after the last keystroke before asking further. */
 const REMOTE_DELAY_MS = 350;
 const MIN_REMOTE_CHARS = 2;
@@ -63,6 +71,8 @@ export function wireFinder(options: FinderOptions): Finder {
   let timer = 0;
   /** The further answers haven't come yet. */
   let asking = false;
+  /** The further answers couldn't be had, so Enter asks again. */
+  let failed = false;
   /** Enter was pressed before there was anything sure to choose. */
   let eager = false;
   /** Bumped on every keystroke; an answer to an older one is dropped. */
@@ -166,6 +176,7 @@ export function wireFinder(options: FinderOptions): Finder {
     options.onQuery?.(query);
     cursor = -1;
     eager = false;
+    failed = false;
 
     const all = options.local(query);
     const local = all.slice(0, MAX_LOCAL);
@@ -175,7 +186,11 @@ export function wireFinder(options: FinderOptions): Finder {
         : "";
     const ask = options.remote && text.length >= MIN_REMOTE_CHARS;
     asking = Boolean(ask);
-    render(local, more || (local.length ? "" : ask ? "Looking further…" : options.empty));
+    const sure = local.some((i) => !i.guess);
+    render(
+      local,
+      more || (sure ? "" : ask ? "Looking further…" : local.length ? GUESSES : options.empty),
+    );
     if (!ask) return;
 
     timer = window.setTimeout(() => {
@@ -184,20 +199,20 @@ export function wireFinder(options: FinderOptions): Finder {
         .then((found) => {
           if (mine !== turn || signal.aborted) return;
           asking = false;
+          failed = !found;
           const extra = (found ?? []).filter((i) => !local.some((l) => sameItem(l, i)));
-          const items = [...local, ...extra];
-          if (eager && cursor < 0 && items.length && (found || isExact(items[0]))) {
-            choose(items.find(isExact) ?? items[0], true);
+          const items = [...local, ...extra].sort(
+            (a, b) => Number(a.guess ?? false) - Number(b.guess ?? false),
+          );
+          const sure = items.filter((i) => !i.guess);
+          if (eager && cursor < 0 && sure.length) {
+            choose(sure.find(isExact) ?? sure[0], true);
             return;
           }
           render(
             items,
             more ||
-              (items.length
-                ? ""
-                : found
-                  ? options.empty
-                  : "Couldn't look further just now."),
+              (items.length ? (sure.length ? "" : GUESSES) : found ? options.empty : FAILED),
           );
         });
     }, REMOTE_DELAY_MS);
@@ -233,8 +248,18 @@ export function wireFinder(options: FinderOptions): Finder {
       const target = shown[Math.max(cursor, 0)];
       // Half a match on hand is no reason to skip the very artist who was
       // typed and is still being looked for.
-      if (asking && cursor < 0 && !isExact(target)) eager = true;
-      else if (target) choose(target, true);
+      const vague = cursor < 0 && (!target || target.guess || (options.patient && !isExact(target)));
+      if (asking && vague && !eager) {
+        eager = true;
+        const mine = turn;
+        // But only for a moment, when there is something to fall back on.
+        if (target && !target.guess) {
+          window.setTimeout(() => {
+            if (mine === turn && eager && cursor < 0) choose(target, true);
+          }, PATIENCE_MS);
+        }
+      } else if (target) choose(target, true);
+      else if (failed) run();
     } else if (e.key === "Escape" && input.value) {
       // Clearing the box is all this Escape does; the next one can close
       // whatever is open behind it.

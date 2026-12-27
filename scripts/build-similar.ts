@@ -10,15 +10,18 @@
  * running it again carries on where it stopped.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import type { GenreFile, MoreFile } from "../src/lib/genres.ts";
-import { SHARDS, shardOf, type Shelf } from "../src/lib/shelf.ts";
+import { findGenre, type GenreFile, type MoreFile } from "../src/lib/genres.ts";
+import { SHARDS, shardOf, type Shelf, type ShelvedName } from "../src/lib/shelf.ts";
 import { similarTo } from "./ask.ts";
+import { latinNames, listeners, lookUp, stylesOf } from "./people.ts";
 
 const minutes = Number(process.argv[2] ?? 45);
 const AT_ONCE = 6;
 const TRIES = 6;
 
-const NEIGHBOURS = 30;
+const NEIGHBOURS = 25;
+/** Styles of each. The first few are all that gets shown. */
+const STYLES = 3;
 /** In percent of the closest neighbour. */
 const LEAST = 5;
 
@@ -46,6 +49,9 @@ interface Neighbour {
   score: number;
 }
 
+/** How close, next to the closest. */
+const percent = (n: Neighbour, all: Neighbour[]) => Math.round((n.score / all[0].score) * 100);
+
 const found = new Map<string, Neighbour[]>();
 let empty = 0;
 let failed = 0;
@@ -69,7 +75,9 @@ async function work() {
       .filter((n) => n.id && n.name && n.score > 0 && n.id !== id && !NOBODY.has(n.id))
       .sort((a, b) => b.score - a.score)
       // Now and then an answer lists somebody twice.
-      .filter((n, i, all) => all.findIndex((m) => m.id === n.id) === i);
+      .filter((n, i, all) => all.findIndex((m) => m.id === n.id) === i)
+      .slice(0, NEIGHBOURS)
+      .filter((n, _, all) => percent(n, all) >= LEAST);
     if (list.length) found.set(id, list);
     else empty++;
     const done = found.size + empty + failed;
@@ -79,6 +87,19 @@ async function work() {
   }
 }
 await Promise.all(Array.from({ length: AT_ONCE }, work));
+
+/* ─── who they are ───────────────────────────────────────────────────── */
+
+const neighbours = new Map([...found.values()].flat().map((n) => [n.id, n.name]));
+await lookUp([...neighbours.keys()].sort(), 0);
+const latin = await latinNames(neighbours);
+
+/** What the page would open for a style, so that none leads nowhere. */
+const opens = new Map<string, string>();
+function genreOf(style: string): string {
+  if (!opens.has(style)) opens.set(style, findGenre(first, style)?.name ?? "");
+  return opens.get(style)!;
+}
 
 /* ─── the files ──────────────────────────────────────────────────────── */
 
@@ -90,18 +111,25 @@ let largest = 0;
 let total = 0;
 for (const shard of SHARDS) {
   const at = new Map<string, number>();
-  const file: Shelf = { names: [], artists: {} };
+  const file: Shelf = { styles: [], names: [], artists: {} };
+  const numberOf = (style: string) => {
+    const i = file.styles.indexOf(style);
+    return i < 0 ? file.styles.push(style) - 1 : i;
+  };
+  const describe = ({ id, name }: Neighbour): ShelvedName => [
+    id,
+    name,
+    listeners.get(id) ?? 0,
+    [...new Set(stylesOf(id).map(genreOf).filter(Boolean))].slice(0, STYLES).map(numberOf),
+    ...(latin.has(id) ? [latin.get(id)!] : []) as [string?],
+  ];
   for (const id of ids) {
     const list = found.get(id);
     if (shardOf(id) !== shard || !list) continue;
-    file.artists[id] = list
-      .slice(0, NEIGHBOURS)
-      .map((n): [Neighbour, number] => [n, Math.round((n.score / list[0].score) * 100)])
-      .filter(([, percent]) => percent >= LEAST)
-      .map(([n, percent]) => {
-        if (!at.has(n.id)) at.set(n.id, file.names.push([n.id, n.name]) - 1);
-        return [at.get(n.id)!, percent];
-      });
+    file.artists[id] = list.map((n) => {
+      if (!at.has(n.id)) at.set(n.id, file.names.push(describe(n)) - 1);
+      return [at.get(n.id)!, percent(n, list)];
+    });
   }
   const json = JSON.stringify(file);
   writeFileSync(new URL(`${shard}.json`, folder), json);

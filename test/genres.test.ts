@@ -10,6 +10,7 @@ import {
   findGenre,
   genreArtists,
   loadGenres,
+  nearMisses,
   rankGenreArtists,
   searchGenres,
   type GenreFile,
@@ -77,7 +78,7 @@ test("a name leads to one genre, or none", () => {
   assert.deepEqual(genreArtists(file, "vaporwave"), []);
   // One name is a slur of a genre, and is kept out of labels and search.
   const kept = file.names.filter((name) => findGenre(file, name)?.name === name);
-  assert.deepEqual(file.names.filter((name) => !kept.includes(name)), ["pigfuck"]);
+  assert.deepEqual(file.names.filter((name) => !kept.includes(name)), ["pigfuck", "shitgaze"]);
 });
 
 const artist = (id: string, votes: Record<string, number>, name = id) => ({
@@ -158,6 +159,55 @@ test("the shipped genres hold together", () => {
     assert.ok(genre.related.every((r) => file.names[r] && r !== genre.name), name);
   }
   assert.equal(used.size, file.artists.length, "no artist is shipped for nothing");
+});
+
+test("today's names stand beside the classics", () => {
+  const top = (genre: string, n: number) =>
+    genreArtists(file, genre).slice(0, n).map((a) => a.latin ?? a.name);
+  const has = (genre: string, n: number, wanted: string[]) => {
+    const list = top(genre, n);
+    for (const name of wanted) assert.ok(list.includes(name), `${name} in ${genre}: ${list}`);
+  };
+  has("french rap", 30, ["IAM", "MC Solaar", "Booba", "Nekfeu", "PNL", "SCH", "Damso", "Jul", "Ninho"]);
+  has("classical", 12, ["Johann Sebastian Bach", "Wolfgang Amadeus Mozart", "Ludwig van Beethoven"]);
+  has("afrobeats", 15, ["Wizkid", "Burna Boy", "Asake", "Tems", "Rema", "Davido"]);
+  has("city pop", 5, ["Tatsuro Yamashita", "Mariya Takeuchi"]);
+  // Their label has to lead back to where they were found.
+  for (const a of genreArtists(file, "french rap")) assert.equal(a.tags[0], "french rap", a.name);
+});
+
+test("a name in another script comes with one in Latin letters", () => {
+  const artists = [...file.artists, ...more.artists];
+  const other = artists.filter(([, name]) => /\p{L}/u.test(name) && !/\p{Script=Latin}/u.test(name));
+  assert.ok(other.length > 50);
+  assert.ok(other.filter((a) => a[5]).length / other.length > 0.95);
+  for (const a of artists) {
+    if (a[5]) assert.ok(other.includes(a) && /\p{Script=Latin}/u.test(a[5]), a[1]);
+  }
+});
+
+test("a misspelt name is still understood", () => {
+  const first = (query: string) => {
+    const [miss] = nearMisses(file, query);
+    return miss && (miss.kind === "genre" ? miss.genre.name : miss.artist.name);
+  };
+  for (const [query, name] of [
+    ["clasical", "classical"],
+    ["mile davi", "Miles Davis"],
+    ["Astor Piazola", "Astor Piazzolla"],
+    ["Gojirra", "Gojira"],
+    ["tehcno", "techno"],
+    ["bethoven", "Ludwig van Beethoven"],
+    ["shoegase", "shoegaze"],
+    ["portished", "Portishead"],
+  ]) {
+    assert.equal(first(query), name, query);
+  }
+  for (const query of ["", "abc", "qzxwvkj", "the quick brown fox"]) {
+    assert.deepEqual(nearMisses(file, query), [], query);
+  }
+  assert.ok(nearMisses(file, "metla").length <= 4);
+  assert.equal(nearMisses(file, "rocc", 1).length, 1);
 });
 
 test("the second file goes with the first", () => {

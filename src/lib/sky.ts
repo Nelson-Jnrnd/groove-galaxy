@@ -37,6 +37,20 @@ export function hueOf(style: string): number {
   return ((h >>> 0) / 4294967296) * 360;
 }
 
+const FAMILY_HUES = new Map(
+  SKY.flatMap(({ color, genres }) => {
+    const [r, g, b] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+    const top = Math.max(r, g, b);
+    const span = top - Math.min(r, g, b);
+    const sixth =
+      top === r ? ((g - b) / span + 6) % 6 : top === g ? (b - r) / span + 2 : (r - g) / span + 4;
+    return genres.map((genre) => [genre, sixth * 60] as const);
+  }),
+);
+
+/** The hue of a genre's slice, which is that of its star if it has one. */
+export const genreHue = (genre: string) => FAMILY_HUES.get(genre) ?? hueOf(genre);
+
 /** The colour a genre is drawn in when it is a place of its own. */
 export const genreColor = (genre: Pick<Genre, "name">) =>
   SKY.find((c) => c.genres.includes(genre.name))?.color ??

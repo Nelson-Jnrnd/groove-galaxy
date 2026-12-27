@@ -31,7 +31,8 @@ export interface Place {
 export const placeKey = (place: Place) => `${place.kind}:${norm(place.name)}`;
 
 export const samePlace = (a: Place | null, b: Place | null) =>
-  a === b || Boolean(a && b && placeKey(a) === placeKey(b));
+  a === b ||
+  Boolean(a && b && placeKey(a) === placeKey(b) && (!a.id || !b.id || a.id === b.id));
 
 export interface ViewState {
   library: LibraryId;

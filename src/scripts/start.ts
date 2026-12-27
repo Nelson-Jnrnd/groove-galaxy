@@ -11,7 +11,7 @@ import type { GenreFile } from "../lib/genres.ts";
 import { SKY } from "../lib/sky.ts";
 import type { Place } from "../lib/viewstate.ts";
 import { fold, wireFinder } from "./finder.ts";
-import { NOTHING_BY_THAT_NAME, suggestPlaces } from "./explorer.ts";
+import { artistRow, NOTHING_BY_THAT_NAME, suggestPlaces } from "./explorer.ts";
 import { isNarrow, keyIsTaken } from "./panel.ts";
 
 export interface StartHost {
@@ -19,9 +19,12 @@ export interface StartHost {
   /** `from` is where the chosen star is, in stage pixels. */
   onChoose: (place: Place, from?: { x: number; y: number }) => void;
   onExit: () => void;
+  /** Something to say first: what was asked for doesn't exist. */
+  note?: string;
 }
 
 export interface Start {
+  say(note: string): void;
   destroy(): void;
 }
 
@@ -29,7 +32,9 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 /** Too small for every genre at once: the families first, then one of them. */
 const isSmall = () =>
-  window.matchMedia("(max-width: 44rem), (max-height: 38rem)").matches;
+  window.matchMedia(
+    "(max-width: 44rem), (max-height: 38rem), (max-width: 56rem) and (max-height: 44rem)",
+  ).matches;
 
 /** More than this from one family, and the big sky turns into a wall. */
 const PER_FAMILY = 5;
@@ -57,6 +62,19 @@ export function showStart(host: StartHost): Start {
   const back = $("start-exit");
   const life = new AbortController();
   const { signal } = life;
+  /** Something was chosen, and this is on its way out. */
+  let chosen = false;
+  const choose: StartHost["onChoose"] = (place, from) => {
+    chosen = true;
+    host.onChoose(place, from);
+  };
+  const note = $("start-note");
+  function say(text: string) {
+    chosen = false;
+    note.textContent = text;
+    note.hidden = !text;
+  }
+  say(host.note ?? "");
   /** The family that is open, on a small screen. */
   let open: number | null = null;
 
@@ -83,7 +101,7 @@ export function showStart(host: StartHost): Start {
     button.addEventListener("click", () => {
       const disc = button.firstElementChild!.getBoundingClientRect();
       const stage = root.getBoundingClientRect();
-      host.onChoose(
+      choose(
         { kind: "genre", name },
         { x: disc.left + disc.width / 2 - stage.left, y: disc.top + disc.height / 2 - stage.top },
       );
@@ -99,9 +117,9 @@ export function showStart(host: StartHost): Start {
   /**
    * Three ellipses around the question. Every family has its own direction;
    * its broadest genre rides the inner orbit. Names slide along their orbit
-   * until none touches another, and never leave it.
+   * until none touches another, and never leave it. False when they can't.
    */
-  function drawWide() {
+  function drawWide(): boolean {
     const W = sky.clientWidth;
     const H = sky.clientHeight;
     const outer = { x: Math.min(W / 2 - 62, H * 0.86), y: H / 2 - 44 };
@@ -214,6 +232,7 @@ export function showStart(host: StartHost): Start {
       Math.abs(a.x - b.x) < (a.width + b.width) / 2 + 5 &&
       Math.abs(a.y - b.y) < (a.height + b.height) / 2 + 2;
     const STEP = 0.0011;
+    let settled = false;
     for (let pass = 0; pass < 500; pass++) {
       let moved = false;
       stars.forEach((a, i) => {
@@ -233,9 +252,13 @@ export function showStart(host: StartHost): Start {
           moved = true;
         }
       });
-      if (!moved) break;
+      if (!moved) {
+        settled = true;
+        break;
+      }
     }
     for (const s of stars) put(s.button, s.x, s.y);
+    return settled;
   }
 
   /** Three by three, a little uneven, the way a sky is. */
@@ -327,6 +350,8 @@ export function showStart(host: StartHost): Start {
       drawWide();
     } else if (open === null) drawFamilies();
     else drawFamily(open);
+    const first = sky.querySelector<HTMLElement>(".star");
+    if (first) reach(first);
     dim(input.value.trim() ? fold(input.value.trim()) : null);
   }
 
@@ -348,23 +373,55 @@ export function showStart(host: StartHost): Start {
     input,
     list: $<HTMLUListElement>("start-results"),
     signal,
-    local: (query) => suggestPlaces(host.genres, query, host.onChoose),
+    local: (query) => suggestPlaces(host.genres, query, choose),
     remote: async (text) =>
-      (await api.searchArtists(text, 8)).map((name) => ({
-        name,
-        note: "artist",
-        color: "#a8a59b",
-        run: () => host.onChoose({ kind: "artist", name, id: api.knownId(name) }),
-      })),
+      (await api.searchArtists(text, 8)).map((artist) => artistRow(artist, choose, text)),
+    patient: true,
     onQuery: dim,
     empty: NOTHING_BY_THAT_NAME,
   });
+
+  // One stop for the Tab key, with the arrows to look around from there:
+  // forty buttons in a row would bury whatever comes after them.
+  function reach(button: HTMLElement) {
+    for (const other of sky.querySelectorAll<HTMLElement>(".star")) other.tabIndex = -1;
+    button.tabIndex = 0;
+  }
+  sky.addEventListener("focusin", (e) => {
+    const button = (e.target as HTMLElement).closest<HTMLElement>(".star");
+    if (button) reach(button);
+  }, { signal });
+  const WAYS: Record<string, [number, number]> = {
+    ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+  };
+  sky.addEventListener("keydown", (e) => {
+    const way = WAYS[e.key];
+    const from = (e.target as HTMLElement).closest<HTMLElement>(".star");
+    if (!way || !from || e.metaKey || e.ctrlKey || e.altKey) return;
+    e.preventDefault();
+    const middle = (node: HTMLElement) => {
+      const r = node.getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2];
+    };
+    const [x, y] = middle(from);
+    let best: HTMLElement | null = null;
+    let least = Infinity;
+    for (const star of sky.querySelectorAll<HTMLElement>(".star")) {
+      const [sx, sy] = middle(star);
+      const ahead = (sx - x) * way[0] + (sy - y) * way[1];
+      const aside = Math.abs((sx - x) * way[1]) + Math.abs((sy - y) * way[0]);
+      if (ahead < 4 || ahead + 2 * aside >= least) continue;
+      best = star;
+      least = ahead + 2 * aside;
+    }
+    best?.focus({ preventScroll: true });
+  }, { signal });
 
   back.addEventListener("click", host.onExit, { signal });
   for (const button of ask.querySelectorAll<HTMLButtonElement>("[data-artist]")) {
     button.addEventListener("click", () => {
       const name = button.dataset.artist!;
-      host.onChoose({ kind: "artist", name, id: api.knownId(name) });
+      choose({ kind: "artist", name, id: api.knownId(name) });
     }, { signal });
   }
   window.addEventListener("keydown", (e) => {
@@ -380,21 +437,22 @@ export function showStart(host: StartHost): Start {
   const observer = new ResizeObserver(() => {
     const now = `${sky.clientWidth}x${sky.clientHeight}`;
     // A phone's keyboard opening over the page isn't a new sky.
-    if (now === size) return;
+    if (now === size || chosen) return;
     size = now;
     draw();
   });
   observer.observe(sky);
   // Names are measured to keep them apart, so measure them in their own type.
   void document.fonts?.ready.then(() => {
-    if (!signal.aborted) draw();
+    if (!signal.aborted && !chosen) draw();
   });
   // On a touch screen this would bring up the keyboard over the sky.
   if (!isNarrow() && !window.matchMedia("(pointer: coarse)").matches) {
     input.focus({ preventScroll: true });
-  }
+  } else $("start-h").focus({ preventScroll: true });
 
   return {
+    say,
     destroy() {
       life.abort();
       observer.disconnect();

@@ -9,3 +9,13 @@ export const norm = (name: string) =>
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u2010\u2011]/g, "-")
     .trim();
+
+/** Latin renderings of names in other scripts, for showing and nothing else. */
+const latin = new Map<string, string>();
+
+export function rememberLatin(name: string, rendering: string | undefined) {
+  if (rendering) latin.set(norm(name), rendering);
+}
+
+/** The name to show to somebody who may not read the script it is in. */
+export const readable = (name: string) => latin.get(norm(name)) ?? name;

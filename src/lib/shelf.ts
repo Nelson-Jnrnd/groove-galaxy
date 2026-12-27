@@ -7,17 +7,35 @@
  * is travelled to next is in any of them, so each has to be quick to fetch.
  */
 export interface Shelf {
-  /** Every artist anybody in this file is similar to, as [id, name]. */
-  names: [id: string, name: string][];
+  /** The styles in this file, which are all names of genres. */
+  styles: string[];
+  /** Every artist anybody in this file is similar to. */
+  names: ShelvedName[];
   /** By artist id: [index into `names`, percent of the closest], closest first. */
   artists: Record<string, [number, number][]>;
 }
+
+export type ShelvedName = [
+  id: string,
+  name: string,
+  listeners: number,
+  /** Indexes into the file's `styles`. */
+  styles: number[],
+  /** Only for a name with no Latin letters in it. */
+  latin?: string,
+];
 
 export interface ShelvedNeighbour {
   id: string;
   name: string;
   /** From 5 to 100, where the closest is 100. */
   score: number;
+  /** 0 when nobody knows. */
+  listeners: number;
+  /** Up to three genres, the leading one first. */
+  styles: string[];
+  /** The name in Latin letters, to show with one that has none. Never to look up. */
+  latin?: string;
 }
 
 /**
@@ -64,7 +82,17 @@ export async function shelved(
 ): Promise<ShelvedNeighbour[] | null> {
   const shard = shardOf(id);
   if (!SHARDS.includes(shard)) return null;
-  const { names, artists } = await load(`${baseUrl.replace(/\/$/, "")}/${shard}.json`);
+  const { names, styles, artists } = await load(`${baseUrl.replace(/\/$/, "")}/${shard}.json`);
   if (!Object.hasOwn(artists, id)) return null;
-  return artists[id].map(([i, score]) => ({ id: names[i][0], name: names[i][1], score }));
+  return artists[id].map(([i, score]) => {
+    const [near, name, listeners, mine, latin] = names[i];
+    return {
+      id: near,
+      name,
+      score,
+      listeners,
+      styles: mine.map((s) => styles[s]),
+      ...(latin ? { latin } : {}),
+    };
+  });
 }

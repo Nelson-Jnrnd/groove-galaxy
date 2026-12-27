@@ -39,7 +39,8 @@ import {
 } from "../lib/explore.ts";
 import * as api from "../lib/artists.ts";
 import { loadExample } from "../lib/example.ts";
-import { allArtists, loadGenres, type GenreFile } from "../lib/genres.ts";
+import { allArtists, findGenre, loadGenres, type GenreFile } from "../lib/genres.ts";
+import { genreColor } from "../lib/sky.ts";
 import { loadMine, topArtists, type Library, type LibraryId } from "../lib/library.ts";
 import {
   adjacency,
@@ -62,7 +63,7 @@ import {
 } from "../lib/viewstate.ts";
 import type { Explorer } from "./explorer.ts";
 import type { Start } from "./start.ts";
-import { fold, wireFinder } from "./finder.ts";
+import { fold, wireFinder, type Suggestion } from "./finder.ts";
 import { wireImporter } from "./importer.ts";
 import { isNarrow, keyIsTaken, rewriteInPlace, showCover } from "./panel.ts";
 
@@ -305,6 +306,14 @@ export async function start(): Promise<void> {
     },
     onDeleted() {
       mine = null;
+      if (lastMap?.library === "mine") lastMap = null;
+      if (wanted.mode === "discover") {
+        // Nothing here was built on it, so there is nothing to take away.
+        wanted = showing = { ...wanted, library: "example" };
+        history.replaceState(history.state, "", address(wanted));
+        syncControls(wanted);
+        return;
+      }
       // Whatever was still being looked up for it stops at the name.
       if (wanted.library === "mine") api.use(api.namesFor());
       const next: ViewState = { ...wanted, library: "example", mode: "map", frame: null, explore: null };
@@ -423,6 +432,25 @@ export async function start(): Promise<void> {
     wanted = next;
     render(next);
   });
+
+  /** The genres, once somebody looks for something, to be found as well. */
+  let genreFile: GenreFile | null = null;
+  $("search").addEventListener("focus", () => {
+    void loadGenres(stage.dataset.genres!).then((file) => { genreFile = file; }, () => {});
+  });
+  /** A genre's name typed on the map is a place too, though not on it. */
+  function genreRows(query: string): Suggestion[] {
+    const genre = genreFile && query.length > 2 && findGenre(genreFile, query);
+    if (!genre) return [];
+    return [{
+      name: genre.name,
+      note: "genre",
+      kind: "genre",
+      meant: true,
+      color: genreColor(genre),
+      run: () => openDiscover({ kind: "genre", name: genre.name }),
+    }];
+  }
 
   const discoverBtn = $<HTMLButtonElement>("discover-open");
   discoverBtn.addEventListener("click", () => {
@@ -585,6 +613,7 @@ export async function start(): Promise<void> {
           imageCaption: () => describeView(state),
           // MVP-4 / §15 — any artist on the map is a door outward.
           onExplore: (name) => go({ ...wanted, explore: name }),
+          genreRows,
         });
         show(built, state);
       },
@@ -764,6 +793,7 @@ export async function start(): Promise<void> {
     if (!explorer) return;
     const leaving = explorer;
     explorer = null;
+    leaving.retire();
     // The map stays exactly as `setDormant` left it (EXP-REQ-19) and hidden
     // for the whole fade — nothing underneath moves until Exploration Mode
     // has actually finished receding, so the two never overlap mid-motion.
@@ -933,6 +963,8 @@ export async function start(): Promise<void> {
      among these. Coming back builds it again, which the cache makes quick. */
 
   let startScreen: Start | null = null;
+  /** Why it opens, when that isn't because somebody asked for it. */
+  let startNote = "";
   /** The map that was left, to go back to. */
   let lastMap: ViewState | null = null;
   let discoverNames: api.Names | null = null;
@@ -942,8 +974,11 @@ export async function start(): Promise<void> {
   const openDiscover = (place: Place | null = null) =>
     go({ ...wanted, mode: "discover", frame: null, explore: null, place });
 
-  const exitDiscover = () =>
+  function exitDiscover() {
     go(lastMap ?? { ...parse(""), library: mine ? "mine" : "example" });
+    // The door it can go in by again.
+    discoverBtn.focus({ preventScroll: true });
+  }
 
   function closeStart() {
     startScreen?.destroy();
@@ -994,7 +1029,7 @@ export async function start(): Promise<void> {
         ? "Closer to the centre: the genre fits the artist better. Bigger: better known."
         : "Closer to the centre: more often played by the same people. Bigger: better known.";
     if (place && explorer) {
-      explorer.travelTo(place);
+      explorer.travelTo(place, routeTo(place));
       return;
     }
     if (!place && startScreen) {
@@ -1022,6 +1057,13 @@ export async function start(): Promise<void> {
       });
   }
 
+  /** The way to a place that was kept with its address, if there is one. */
+  function routeTo(place: Place): Place[] {
+    const route = (history.state as { route?: Place[] } | null)?.route ?? [];
+    const last = route[route.length - 1];
+    return last && samePlace(last, place) ? route : [];
+  }
+
   function skyIsUp(genres: GenreFile) {
     // Well-known artists open without a search by name, also from a link.
     api.introduce(allArtists(genres));
@@ -1031,6 +1073,7 @@ export async function start(): Promise<void> {
 
   function openStart(genres: GenreFile, showStart: typeof import("./start.ts").showStart) {
     skyIsUp(genres);
+    const note = startNote;
     startScreen = showStart({
       genres,
       onChoose: (place, from) => {
@@ -1038,10 +1081,12 @@ export async function start(): Promise<void> {
         openDiscover(place);
       },
       onExit: exitDiscover,
+      note: startNote,
     });
+    startNote = "";
     // The exploration that was here fades out over the sky.
     closeExplorer();
-    announce("Where do you want to start? Search for a genre or an artist, or choose one of the genres.");
+    announce((note ? `${note} ` : "") + "Where do you want to start? Search for a genre or an artist, or choose one of the genres.");
   }
 
   function openPlace(
@@ -1051,14 +1096,19 @@ export async function start(): Promise<void> {
   ) {
     flushExplorerLeave();
     skyIsUp(genres);
+    // A link can say one name and mean somebody else by its id.
+    const real = place.id && api.nameOf(place.id);
+    if (real && norm(real) !== norm(place.name)) {
+      place = { ...place, name: real };
+      wanted = showing = { ...wanted, place };
+      history.replaceState(history.state, "", address(wanted));
+      syncControls(wanted);
+    }
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     const { activeElement } = document;
     const typing = Boolean(activeElement && $("start").contains(activeElement));
     stage.dataset.explore = "true";
     if (!still) stage.classList.add("explore-enter");
-    // A reload brings the way here back with the address.
-    const kept = (history.state as { route?: Place[] } | null)?.route ?? [];
-    const last = kept[kept.length - 1];
     explorer = startExplorer({
       stage,
       title: "",
@@ -1069,7 +1119,7 @@ export async function start(): Promise<void> {
       takeFocus: typing,
       artists: [],
       clusters: [],
-      onTravel: (next) => go({ ...wanted, place: next }),
+      onTravel: (next, instead) => go({ ...wanted, place: next }, instead),
       onBack: (previous) => {
         if (canStepBack()) history.back();
         else go({ ...wanted, place: previous });
@@ -1087,10 +1137,18 @@ export async function start(): Promise<void> {
         genres,
         moreUrl: stage.dataset.genresMore!,
         playsOf,
-        route: last && samePlace(last, place) ? kept : [],
+        // A reload brings the way here back with the address.
+        route: routeTo(place),
         onArrived: (route) =>
           history.replaceState({ ...history.state, route: route.slice(-30) }, ""),
         onRestart: () => openDiscover(),
+        onUnknown: (message) => {
+          startNote = message;
+          // Still there underneath, if it was chosen from it just now.
+          startScreen?.say(message);
+          if (canStepBack()) history.back();
+          else go({ ...wanted, place: null }, true);
+        },
       },
     });
     chosenFrom = undefined;
@@ -1252,6 +1310,8 @@ export interface BootOptions {
    * the button simply isn't offered rather than being offered and refused.
    */
   onExplore?: (name: string) => void;
+  /** Genres by the name that was typed in the search box. */
+  genreRows?: (query: string) => Suggestion[];
 }
 
 /**
@@ -2571,7 +2631,7 @@ function boot(
           const bx = fold(b.name).startsWith(query) ? 0 : 1;
           return Number(b.r > 0) - Number(a.r > 0) || ax - bx || b.plays - a.plays;
         })
-        .map((a) => ({
+        .map((a): Suggestion => ({
           name: a.name,
           // In the timeline, an artist can be missing from the shown year.
           note: a.r > 0 ? playsLabel(a) : "not played then",
@@ -2580,14 +2640,16 @@ function boot(
             selected = null;
             select(a, { fly: true, takeFocus: byKeyboard, returnTo: search });
           },
-        })),
+        }))
+        .slice(0, 7)
+        .concat(options.genreRows?.(query) ?? []),
     remote: options.onExplore
       ? async (text) =>
           // Most answers tend to be on the map already, so ask for spares.
           (await api.searchArtists(text, 15))
-            .filter((name) => !galaxy.has(norm(name)))
+            .filter(({ name }) => !galaxy.has(norm(name)))
             .slice(0, 6)
-            .map((name) => ({
+            .map(({ name }) => ({
               name,
               note: "beyond your map",
               run: () => options.onExplore!(name),

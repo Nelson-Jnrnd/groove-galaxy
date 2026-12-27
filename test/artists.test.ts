@@ -54,8 +54,8 @@ test("an artist is recognised by who recorded their songs", async (t) => {
   ]), new Set());
   assert.equal(asked.length, 1, "one request for all of them");
   assert.deepEqual(await api.similar("Justice"), [
-    { name: "Kavinsky", match: 1 },
-    { name: "Else", match: 0.5 },
+    { name: "Kavinsky", match: 1, id: "id-Kavinsky" },
+    { name: "Else", match: 0.5, id: "x" },
   ]);
   assert.deepEqual(asked[1].body[0].artist_mbids, ["id-Justice"]);
 });
@@ -76,7 +76,7 @@ test("a duet doesn't settle who somebody is; another song does", async (t) => {
 test("the listener's own name for an artist is the one used", async (t) => {
   answers(t, () => [near("ye", "Ye", 10)]);
   seed([seedOf("Kanye West", "ye"), seedOf("Nas", "nas")]);
-  assert.deepEqual(await api.similar("Nas"), [{ name: "Kanye West", match: 1 }]);
+  assert.deepEqual(await api.similar("Nas"), [{ name: "Kanye West", match: 1, id: "ye" }]);
 });
 
 test("artists nobody recognises have no ties, and cost no more requests", async (t) => {
@@ -170,7 +170,7 @@ test("a search puts the namesake people listen to first", async (t) => {
           total_user_count: { 1: 3, 2: 9000, 3: 500 }[artist_mbid],
         })),
   );
-  assert.deepEqual(await api.searchArtists("just"), ["Justice", "Just Jack"]);
+  assert.deepEqual(await api.searchArtists("just"), [{ name: "Justice", id: "2" }, { name: "Just Jack", id: "3" }]);
 });
 
 test("an artist reached by name is the one of that name, however unknown", async (t) => {
@@ -240,7 +240,7 @@ test("an artist nobody recognised is met among another one's neighbours", async 
   seed([seedOf("Mora", "mora")]);
   await api.identify([{ name: "Alvaro Diaz", tracks: ["Problemón"] }]);
   assert.equal(api.met("Alvaro Diaz"), false);
-  assert.deepEqual(await api.similar("Mora"), [{ name: "Álvaro Díaz", match: 1 }]);
+  assert.deepEqual(await api.similar("Mora"), [{ name: "Álvaro Díaz", match: 1, id: "diaz" }]);
   assert.equal(api.met("Alvaro Diaz"), true);
   await api.similar("Alvaro Diaz");
   assert.deepEqual(asked.at(-1)!.body[0].artist_mbids, ["diaz"]);

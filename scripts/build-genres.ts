@@ -14,8 +14,9 @@
  */
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { albumCover, stylesIn } from "../src/lib/artists.ts";
+import { albumCover } from "../src/lib/artists.ts";
 import {
+  UNSUITABLE,
   rankGenreArtists,
   type GenreFile,
   type MoreFile,
@@ -26,6 +27,22 @@ import {
 import type { ExampleFile } from "../src/lib/example.ts";
 import { norm } from "../src/lib/names.ts";
 import { ask, similarTo } from "./ask.ts";
+import {
+  FRENCH_RAP,
+  LISTENBRAINZ,
+  MUSICBRAINZ,
+  RAP,
+  about,
+  inParts,
+  latinNames,
+  listeners,
+  lookUp,
+  most,
+  rapsInFrench,
+  stylesOf,
+  votesOf,
+  type Vote,
+} from "./people.ts";
 
 /** The genres by family, in the order they are offered. */
 const FAMILIES: Record<string, string[]> = {
@@ -46,38 +63,64 @@ const FAMILIES: Record<string, string[]> = {
   Chanson: ["chanson française"],
   Reggae: ["reggae", "dub"],
   Classical: ["classical", "modern classical"],
-  Latin: ["bossa nova", "salsa", "reggaeton"],
+  Latin: ["bossa nova", "salsa", "reggaeton", "tango"],
   African: ["afrobeat", "afrobeats"],
 };
 
 /**
  * People split some genres over several tags: the Ramones have 24 votes for
  * "punk rock" and 6 for "punk". Whichever has the most speaks for them.
+ *
+ * It is also how a narrower genre is kept from counting against a broader
+ * one: that Bach is baroque makes him no less classical.
  */
-const SAME: Record<string, string[]> = {
-  punk: ["punk rock"],
-  "chanson française": ["chanson", "french chanson", "chanson francaise"],
-  "french rap": ["hip hop", "rap", "rap français", "rap fr", "french hip hop"],
+const SAME: Record<string, RegExp> = {
+  punk: /^punk rock$/,
+  "chanson française": /^(chanson|french chanson|chanson francaise)$/,
+  afrobeats: /^(afro[ -]?beat|afro[ -]?pop|afro[ -]?fusion|afrorave|alté)$/,
+  classical: /^(classical period|baroque|romantic classical|opera|oratorio|symphony|orchestral)$/,
+  [FRENCH_RAP]: RAP,
 };
 
 /**
- * MusicBrainz has no genre for French rap, which is one of the largest
- * scenes there is. It is hip hop by somebody French, or called French, who
- * raps: the producers of instrumental hip hop are far better known abroad.
+ * Scenes whose own listeners are few on ListenBrainz and vote little, so that
+ * by numbers alone the best known would be whoever crossed over from
+ * elsewhere, or did twenty years ago. In these it also counts how close an
+ * artist is to the rest of the scene, by who is played in the same sittings.
  */
-const FRENCH_RAP = "french rap";
-const FRENCH = /^(french|français|rap fr|rap français|french (rap|hip[ -]hop))$/;
-const PRODUCER = /^(instrumental|abstract hip hop|downtempo|trip hop|house|electro)|^electronic/;
+const WEST_AFRICA = /^(Nigeria|Ghana|Lagos|Accra|Benin City|Port Harcourt)$/;
+/**
+ * Afrobeats is this century's pop, and afrobeat what Fela Kuti played. Few
+ * voters tell them apart, but nobody in the first was around for the second.
+ */
+const YOUNG = 1975;
+const SCENES: Record<string, (id: string) => boolean> = {
+  [FRENCH_RAP]: rapsInFrench,
+  afrobeats: (id) =>
+    (WEST_AFRICA.test(about.get(id)?.area ?? "") || most(votesOf(id), /^afrobeats$/) > 0) &&
+    (about.get(id)?.begin_year ?? YOUNG) >= YOUNG,
+};
 
-/** The most that keeps the file under 250 kB. */
+/**
+ * A composer is heard through whoever plays them, and those are the ones who
+ * get the listeners: Bach has fewer than a hundredth of Coldplay's. How many
+ * people cared to vote says more. People who write for films and the pop
+ * charts are called classical too, and have genres of their own.
+ */
+const COMPOSER = /^(composer|classical period|baroque|romantic classical|romantic)$/;
+const CROSSOVER =
+  /^(modern classical|cinematic classical|classical crossover|.*soundtracks?|film (score|composer)|new age|pop)$/;
+
+/** The most that keeps the file at about 250 kB. */
 const ARTISTS = 30;
 /** Below this an artist is mostly something else, however famous. */
 const TRUE_ENOUGH = 0.2;
 const RELATED = 6;
+const RELATED_LEAST = 4;
 
 /** The second file: how many genres, and how many artists in each. */
 const MORE_GENRES = 300;
-/** The most that keeps the second file under 450 kB. */
+/** The most that keeps the second file at about 450 kB. */
 const MORE_ARTISTS = 18;
 /** With fewer artists than this a genre is better looked up. */
 const MORE_LEAST = 8;
@@ -85,18 +128,7 @@ const MORE_LEAST = 8;
 const LEADING = 3;
 /** Pages of a hundred artists to read per genre. The pool below finds the rest. */
 const PAGES = 1;
-/** Fewer listeners than this and there is little to explore from. */
-const HEARD = 200;
-
 type Json = Record<string, any>;
-
-const MUSICBRAINZ = "https://musicbrainz.org/ws/2";
-const LISTENBRAINZ = "https://api.listenbrainz.org/1";
-
-const inParts = <T>(list: T[], size: number) =>
-  Array.from({ length: Math.ceil(list.length / size) }, (_, i) =>
-    list.slice(i * size, (i + 1) * size),
-  );
 
 /* ─── every genre there is ───────────────────────────────────────────── */
 
@@ -147,50 +179,51 @@ const example: ExampleFile = JSON.parse(
 );
 for (const [id] of example.names) pool.add(id);
 
-/** What ListenBrainz has on artists: votes, area, listeners. */
-const about = new Map<string, Json>();
-const listeners = new Map<string, number>();
-
-async function lookUp(ids: string[]) {
-  const fresh = ids.filter((id) => !listeners.has(id));
-  for (const part of inParts(fresh, 1000)) {
-    for (const r of await ask(`${LISTENBRAINZ}/popularity/artist`, { artist_mbids: part })) {
-      listeners.set(r.artist_mbid, r.total_user_count ?? 0);
-    }
-  }
-  const heard = fresh.filter((id) => (listeners.get(id) ?? 0) >= HEARD);
-  for (const part of inParts(heard, 50)) {
-    const found = await ask(
-      `${LISTENBRAINZ}/metadata/artist/?inc=tag&artist_mbids=${part.join(",")}`,
-    );
-    for (const a of found) about.set(a.artist_mbid, a);
-  }
-  console.log(`${about.size} artists known`);
-}
-
-const textOf = (tag: unknown) => String(tag).trim().toLowerCase();
-const votesOf = (a: Json): Json[] => a.tag?.artist ?? [];
+/** How close artists are to the rest of a scene, by genre and then by id. */
+const closeness = new Map<string, Map<string, number>>();
 
 function ranking(genre: string): RankedArtist[] {
-  const same = new Set([genre, ...(SAME[genre] ?? [])]);
+  const inScene = SCENES[genre];
   const rows: TaggedArtist[] = [];
-  for (const a of about.values()) {
-    const tags = votesOf(a)
-      .map((t) => ({ name: textOf(t.tag), count: Number(t.count) }))
-      .filter((t) => t.count > 0);
-    const has = (what: RegExp) => tags.some((t) => what.test(t.name));
-    if (genre === FRENCH_RAP) {
-      if (a.area !== "France" && !has(FRENCH)) continue;
-      if (has(PRODUCER)) continue;
+  /** What stands in for listeners where those mislead. */
+  const weights = new Map(listeners);
+  for (const [id, { name }] of about) {
+    if (inScene && !inScene(id)) continue;
+    const list = votesOf(id);
+    const same = (t: Vote) => t.name === genre || SAME[genre]?.test(t.name);
+    const count = Math.max(0, ...list.filter(same).map((t) => t.count));
+    rows.push({ id, name, tags: [...list.filter((t) => !same(t)), { name: genre, count }] });
+    const close = closeness.get(genre);
+    if (close) weights.set(id, Math.sqrt(listeners.get(id)!) * (close.get(id) ?? 0));
+    if (genre === "classical") {
+      const composes = most(list, COMPOSER) > 0 && most(list, CROSSOVER) * 2 <= count;
+      weights.set(id, count * (composes ? 1 : 0.2));
     }
-    const votes = Math.max(0, ...tags.filter((t) => same.has(t.name)).map((t) => t.count));
-    rows.push({
-      id: a.artist_mbid,
-      name: a.name,
-      tags: [...tags.filter((t) => !same.has(t.name)), { name: genre, count: votes }],
-    });
   }
-  return rankGenreArtists(rows, listeners, genre, known);
+  return rankGenreArtists(rows, weights, genre, known).map((a) => ({
+    ...a,
+    listeners: listeners.get(a.id)!,
+  }));
+}
+
+/** Find a scene's artists through each other, and how close each is to the rest. */
+async function explore(genre: string) {
+  // Whoever turns up in the first round has neighbours of their own.
+  for (let round = 0; round < 3; round++) {
+    const close = new Map<string, number>();
+    const members = ranking(genre).filter((a) => a.match >= TRUE_ENOUGH);
+    for (const { id } of members) {
+      const found: Json[] = await similarTo(id);
+      const top = Math.max(...found.map((n) => n.score));
+      for (const n of found) {
+        if (n.artist_mbid === id) continue;
+        close.set(n.artist_mbid, (close.get(n.artist_mbid) ?? 0) + n.score / top);
+      }
+    }
+    await lookUp([...close.keys()]);
+    closeness.set(genre, close);
+    console.log(`${genre}: ${members.length} artists`);
+  }
 }
 
 await lookUp([...pool]);
@@ -202,6 +235,7 @@ for (const { name } of curated) {
   }
 }
 await lookUp([...near]);
+for (const genre of Object.keys(SCENES)) await explore(genre);
 
 // The page goes by name, so a name can only mean one artist in the whole
 // file: the one a search for it would lead to.
@@ -216,18 +250,19 @@ for (const [id, { name }] of about) {
 
 /* ─── the file ───────────────────────────────────────────────────────── */
 
-const styles = new Map([...about].map(([id, a]) => [id, stylesIn(votesOf(a))]));
-const best = (genre: string, most: number) =>
+const styles = new Map([...about.keys()].map((id) => [id, stylesOf(id)]));
+const best = (genre: string, limit: number) =>
   ranking(genre)
     .filter((a) => a.match >= TRUE_ENOUGH && styles.get(a.id)!.length)
-    .slice(0, most);
+    .slice(0, limit);
 const chosen = curated.map((g) => ({ ...g, artists: best(g.name, ARTISTS) }));
 
 /** Every other genre, the ones most often shown as somebody's style first. */
 const shown = new Map<string, number>();
 for (const list of styles.values()) {
   for (const s of list.slice(0, LEADING)) {
-    if (known.has(s) && !curated.some((g) => g.name === s)) shown.set(s, (shown.get(s) ?? 0) + 1);
+    if (!known.has(s) || UNSUITABLE.has(s) || curated.some((g) => g.name === s)) continue;
+    shown.set(s, (shown.get(s) ?? 0) + 1);
   }
 }
 const further = [...shown]
@@ -256,11 +291,19 @@ function relatedTo(genre: string, artists: RankedArtist[]): string[] {
   const worth = ([s, n]: [string, number]) =>
     (n / artists.length) * Math.log(1 + (n / artists.length) / (common.get(s)! / styles.size));
   // One artist's oddity is not what a genre has in common.
-  return [...shared]
-    .filter(([, n]) => n >= 3)
-    .sort((a, b) => worth(b) - worth(a))
-    .slice(0, RELATED)
-    .map(([s]) => s);
+  const sharedBy = (least: number) =>
+    [...shared]
+      .filter(([, n]) => n >= least)
+      .sort((a, b) => worth(b) - worth(a))
+      .slice(0, RELATED)
+      .map(([s]) => s);
+  let typical = sharedBy(3);
+  if (typical.length < RELATED_LEAST) typical = sharedBy(2);
+  // Tango's artists play tango and nothing else. What it is shelved with, then.
+  const family = curated.find((g) => g.name === genre)?.family;
+  const kin = curated.filter((g) => g.family === family && g.name !== genre).map((g) => g.name);
+  const missing = Math.max(0, RELATED_LEAST - typical.length);
+  return [...typical, ...kin.filter((s) => !typical.includes(s)).slice(0, missing)];
 }
 
 const ids = [...new Set(chosen.flatMap((g) => g.artists.map((a) => a.id)))];
@@ -281,6 +324,10 @@ for (const part of [...inParts(ids, 8), ...inParts(moreIds, 8)]) {
   }
 }
 
+const latin = await latinNames(
+  new Map([...ids, ...moreIds].map((id) => [id, about.get(id)!.name])),
+);
+
 const number = new Map(names.map((name, i) => [name, i]));
 const places: string[] = [];
 const numberOf = (style: string) => {
@@ -297,6 +344,7 @@ const pack = (id: string): PackedArtist => [
   listeners.get(id)!,
   styles.get(id)!.map(numberOf),
   covers.get(id) ?? "",
+  ...(latin.has(id) ? [latin.get(id)!] : []) as [string?],
 ];
 const refer = (a: RankedArtist): [number, number] => [at.get(a.id)!, Number(a.match.toFixed(2))];
 

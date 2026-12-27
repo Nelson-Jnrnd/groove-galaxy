@@ -1176,10 +1176,17 @@ p { margin: 0; }
 .stage.explore-enter .stage__canvas--explore,
 .stage.explore-leave .stage__canvas--explore,
 .stage.explore-enter .explore,
-.stage.explore-leave .explore { opacity: 0; }
+.stage.explore-leave .explore,
+.stage.explore-enter #explore-detail,
+.stage.explore-leave #explore-detail { opacity: 0; }
+/* What is on its way out can't be pressed any more. */
+.stage.explore-leave .explore > *,
+.stage.explore-leave #explore-detail,
+.stage.explore-leave .stage__canvas--explore { pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   .stage__canvas--explore,
-  .explore {
+  .explore,
+  .detail--explore {
     transition: opacity 0.26s ease;
     will-change: opacity;
   }
@@ -1470,6 +1477,11 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .app:has(.stage[data-view]) .timeline { display: none !important; }
 .app:has(.stage[data-view]) .caption__scope { color: var(--text-dim); }
 
+.app:has(.stage[data-view]) { --text-faint: #8f8c83; }
+.detail:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
+#caption-asof:empty { display: none; }
+.detail__original { margin: -0.15rem 0 0.4rem; font-size: 0.86rem; color: var(--text-dim); }
+
 .stage[data-view] .explore__status { color: var(--text); font-size: 0.86rem; border: 1px solid var(--border-strong); padding: 0.5rem 0.7rem; }
 
 .start { position: absolute; inset: 0; z-index: 3; background: var(--bg); }
@@ -1485,8 +1497,8 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 }
 .start__h { margin: 0 0 0.9rem; font-size: 1.45rem; font-weight: 500; letter-spacing: -0.015em; line-height: 1.25; }
 .start__ask .finder__input { padding: 0.72rem 0.95rem; font-size: 1rem; border-radius: 10px; }
-.start .finder__input::placeholder,
-.start .finder__plays { color: #8f8c83; }
+.start__h:focus { outline: none; }
+.start__note { margin: 0.6rem 0 0; font-size: 0.88rem; color: var(--gold); }
 .start__ask .finder__results {
   left: 0;
   right: 0;
@@ -1620,9 +1632,25 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 
   /* In a System the picture needs the room more than its caption does. */
   .app:has(.stage[data-view="place"]) .caption { display: none; }
+  /* Without zoom and info there is room for the buttons beside the trail. */
+  .stage[data-view] .trail { flex: 1 1 6rem; }
+  .stage[data-view] .explore__actions { flex: 0 0 auto; }
+  .stage[data-view] .finder--explore { order: 1; }
+}
+/* The same condition as isSheet() in scripts/panel.ts. */
+@media (max-width: 44rem), (max-width: 60rem) and (orientation: portrait) {
   .stage[data-view] #explore-info { display: none; }
-  .detail--explore.is-peek { max-height: none; padding-block: 0.7rem; animation: none; }
-  .is-peek .detail__art { margin-bottom: 0; }
+  .stage[data-view] .detail--explore {
+    top: auto;
+    bottom: var(--pad);
+    left: var(--pad);
+    right: var(--pad);
+    width: auto;
+    max-height: 46%;
+  }
+  .stage[data-view] .detail--explore.is-peek { max-height: none; padding-block: 0.7rem; animation: none; }
+  .stage[data-view] .detail__art { float: left; width: 3.25rem; height: 3.25rem; margin: 0 0.8rem 0.4rem 0; }
+  .stage[data-view] .is-peek .detail__art { margin-bottom: 0; }
   .is-peek .detail__body > :not(.detail__kicker, .detail__title, .detail__listen) { display: none; }
   .is-peek .detail__title {
     white-space: nowrap;
@@ -1630,12 +1658,27 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
     text-overflow: ellipsis;
   }
 }
-/* A phone on its side: the question on the left, the sky on the right. */
+/* Too little height for a sky: the page scrolls rather than squeezing it. */
+@media (max-width: 44rem) {
+  .app:has(.stage[data-view="start"]) { height: auto; min-height: calc(100dvh - 3.25rem); }
+  .stage[data-view="start"] { min-height: 34rem; touch-action: auto; }
+}
 @media (max-height: 38rem) and (min-width: 44.01rem) {
+  .app:has(.stage[data-view="start"]) { height: auto; min-height: calc(100dvh - 3.25rem); }
+  .stage[data-view="start"] { min-height: 21rem; touch-action: auto; }
+}
+/* A phone on its side: the question on the left, the sky on the right. The
+   same condition as isSmall() in scripts/start.ts, less upright phones. */
+@media (min-width: 44.01rem) and (max-height: 38rem), (min-width: 44.01rem) and (max-width: 56rem) and (max-height: 44rem) {
   .start__ask { left: var(--pad); transform: translateY(-50%); width: 38%; }
   .sky { left: 42%; }
 }
 @media (pointer: coarse) {
   .listen { padding: 0.75rem 0.9rem; }
-  .route__stop { padding: 0.65rem 0; }
+  .route__stop { padding: 0.8rem 0; }
+  .stage[data-view] .explore__btn,
+  .stage[data-view] .near,
+  .stage[data-view] .tag-toggle,
+  .stage[data-view] .trail__step--home { min-height: 2.75rem; }
+  .stage[data-view] .finder__input { font-size: 1rem; }
 }

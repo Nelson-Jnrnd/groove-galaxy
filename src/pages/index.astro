@@ -195,7 +195,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
       <section class="start" id="start" aria-labelledby="start-h" hidden>
         <button type="button" class="explore__btn start__exit" id="start-exit">← Exit to map</button>
         <div class="start__ask" id="start-ask">
-          <h1 class="start__h" id="start-h">Where do you want to start?</h1>
+          <h1 class="start__h" id="start-h" tabindex="-1">Where do you want to start?</h1>
           <div class="finder">
             <label class="sr-only" for="start-search">Find a genre or an artist</label>
             <input
@@ -212,6 +212,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             />
             <ul class="finder__results" id="start-results" role="listbox" aria-label="Matching genres and artists" hidden></ul>
           </div>
+          <p class="start__note" id="start-note" hidden></p>
           <p class="start__try">
             or try
             <button type="button" data-artist="Daft Punk">Daft Punk</button>,
@@ -219,7 +220,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             <button type="button" data-artist="Metallica">Metallica</button>
           </p>
         </div>
-        <div class="sky" id="start-sky" role="group" aria-label="Genres to start from"></div>
+        <div class="sky" id="start-sky" role="group" aria-label="Genres to start from. Move between them with the arrow keys."></div>
       </section>
 
       <!-- ─── Exploration Mode (EXP §9–§11) ─── -->

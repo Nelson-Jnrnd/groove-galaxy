@@ -19,6 +19,7 @@ import {
   beginExploration,
   buildGenreSystem,
   buildSystem,
+  sortByStyle,
   currentAnchor,
   describeSystem,
   galaxyIndex,
@@ -608,7 +609,7 @@ const members = (n: number) =>
     match: i < 10 ? 0.5 : i / 100,
     listeners: 1000 - i,
     cover: "",
-    style: i % 2 ? "dub" : undefined,
+    styles: i % 2 ? ["dub"] : [],
   }));
 
 test("a genre shows its best known artists, and leaves room for truer ones", () => {
@@ -643,4 +644,18 @@ test("a genre and an artist of the same name are two stops on the trail", () => 
   assert.equal(state.trail.length, 2);
   state = travel(state, { name: "Techno", kind: "genre", status: "frontier" });
   assert.equal(state.trail.length, 1);
+});
+
+test("two artists of one name are two stops, once it is known who is who", () => {
+  const stop = (id?: string) => ({ name: "John Williams", kind: "artist" as const, status: "frontier" as const, id });
+  const state = beginExploration({ kind: "galaxy" }, stop("composer"));
+  assert.equal(travel(state, stop("guitarist")).trail.length, 2);
+  assert.equal(travel(state, stop()).trail.length, 1);
+});
+
+test("a style that nearly everybody shares doesn't sort anybody", () => {
+  const node = (...styles: string[]): ExploreNode => ({ name: styles.join(), image: "", status: "frontier", styles });
+  const nodes = [node("jazz", "hard bop"), node("jazz", "modal jazz"), node("jazz"), node("soul", "jazz")];
+  sortByStyle(nodes);
+  assert.deepEqual(nodes.map((n) => n.tag), ["hard bop", "modal jazz", "jazz", "soul"]);
 });

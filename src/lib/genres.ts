@@ -53,6 +53,8 @@ export type PackedArtist = [
   listeners: number,
   styles: number[],
   cover: string,
+  /** Only for a name with no Latin letters in it. */
+  latin?: string,
 ];
 
 export interface Genre {
@@ -72,6 +74,8 @@ export interface GenreArtist {
   listeners: number;
   tags: string[];
   cover: string;
+  /** The name in Latin letters, to show with one that has none. Never to look up. */
+  latin?: string;
 }
 
 /* ─── loading ────────────────────────────────────────────────────────── */
@@ -129,7 +133,7 @@ const wordsOf = (name: string) =>
     .map((word) => (word === "and" ? "n" : word));
 
 /** A real genre name that nobody should come upon unasked. */
-const UNSUITABLE = new Set(["pigfuck"]);
+export const UNSUITABLE = new Set(["pigfuck", "shitgaze"]);
 
 /** The first of an artist's styles that is a genre one could go to. */
 export function leadingGenre(file: GenreFile, styles: string[], besides = ""): string | undefined {
@@ -233,7 +237,7 @@ function unpack(
   artists: PackedArtist[],
   [i, match]: [number, number],
 ): GenreArtist {
-  const [id, name, listeners, styles, cover] = artists[i];
+  const [id, name, listeners, styles, cover, latin] = artists[i];
   return {
     id,
     name,
@@ -241,6 +245,7 @@ function unpack(
     listeners,
     tags: styles.map((s) => file.names[s] ?? file.places[s - file.names.length]),
     cover: cover && `${COVERS}/${cover}-250.jpg`,
+    ...(latin ? { latin } : {}),
   };
 }
 
@@ -277,6 +282,105 @@ export async function artistsOf(
   const artists = [...file.artists, ...more.artists];
   return genre.artists.map((a) => unpack(file, artists, a));
 }
+
+/* ─── a name that was nearly right ───────────────────────────────────── */
+
+export type NearMiss =
+  | { kind: "genre"; genre: Genre }
+  | { kind: "artist"; artist: GenreArtist };
+
+/** Shorter than this, everything is close to everything. */
+const LEAST_LETTERS = 4;
+/** Letters that may still be to come at the end of a query. */
+const TO_COME = 2;
+
+/**
+ * How many letters are wrong, missing, too many, or swapped with the next
+ * one, or Infinity for more than `most`. The last letters of the name may be
+ * missing for free.
+ */
+function edits(query: string, name: string, most: number): number {
+  const longest = query.length + most + TO_COME;
+  if (name.length > longest || name.length < query.length - most) return Infinity;
+  let before: number[] = [];
+  let last = Array.from({ length: name.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= query.length; i++) {
+    const row = [i];
+    let least = i;
+    for (let j = 1; j <= name.length; j++) {
+      const same = query[i - 1] === name[j - 1];
+      let cost = Math.min(last[j - 1] + (same ? 0 : 1), last[j] + 1, row[j - 1] + 1);
+      if (i > 1 && j > 1 && query[i - 1] === name[j - 2] && query[i - 2] === name[j - 1]) {
+        cost = Math.min(cost, before[j - 2] + 1);
+      }
+      row.push(cost);
+      if (cost < least) least = cost;
+    }
+    // Even a swap reaches back only one row further.
+    if (least > most + 1) return Infinity;
+    before = last;
+    last = row;
+  }
+  const best = Math.min(...last.slice(-1 - TO_COME));
+  return best <= most ? best : Infinity;
+}
+
+/** Everything a typo could have meant, in the order it is offered. */
+interface Target {
+  /** The whole name first, then from each later word on, without spaces. */
+  spellings: string[];
+  /** Curated genres, then artists, then the other genres. */
+  rank: number;
+  found: () => NearMiss;
+}
+
+const targets = new WeakMap<GenreFile, Target[]>();
+
+function targetsOf(file: GenreFile): Target[] {
+  let list = targets.get(file);
+  if (!list) {
+    const tails = (words: string[]) => words.map((_, i) => words.slice(i).join(""));
+    const genres = indexOf(file).map(({ genre, spellings }) => ({
+      spellings: spellings.map((s) => s.join("")),
+      rank: genre.curated ? 0 : 2,
+      found: (): NearMiss => ({ kind: "genre", genre }),
+    }));
+    const artists = file.artists
+      .map(([, name, listeners, , , latin], i) => ({
+        listeners,
+        spellings: [name, latin ?? ""].flatMap((n) => tails(wordsOf(n))),
+        rank: 1,
+        found: (): NearMiss => ({ kind: "artist", artist: unpack(file, file.artists, [i, 1]) }),
+      }))
+      .sort((a, b) => b.listeners - a.listeners);
+    list = [...genres, ...artists].sort((a, b) => a.rank - b.rank);
+    targets.set(file, list);
+  }
+  return list;
+}
+
+/**
+ * What a misspelt query probably meant: fewest wrong letters first, and then
+ * curated genres, artists by how well they are known, and other genres.
+ */
+export function nearMisses(file: GenreFile, query: string, limit = 4): NearMiss[] {
+  const wanted = wordsOf(query).join("");
+  if (wanted.length < LEAST_LETTERS) return [];
+  const most = wanted.length <= 5 ? 1 : 2;
+  const close: { far: number; target: Target }[] = [];
+  for (const target of targetsOf(file)) {
+    let far = Infinity;
+    for (const spelling of target.spellings) far = Math.min(far, edits(wanted, spelling, most));
+    if (far <= most) close.push({ far, target });
+  }
+  // Sorting keeps the order of the targets among those equally far.
+  return close
+    .sort((a, b) => a.far - b.far)
+    .slice(0, limit)
+    .map((m) => m.target.found());
+}
+
+/* ─── ranking ────────────────────────────────────────────────────────── */
 
 /** An artist as MusicBrainz's search describes them. */
 export interface TaggedArtist {
