@@ -14,7 +14,7 @@ import {
   PERIODS,
   playFloor,
 } from "../src/lib/period.ts";
-import { parseView, sameView, toSearch } from "../src/lib/viewstate.ts";
+import { parseView, samePlace, sameView, toSearch } from "../src/lib/viewstate.ts";
 
 /* ─── rolling periods ────────────────────────────────────────────────── */
 
@@ -210,4 +210,42 @@ test("travelling between systems is not a different map (EXP-REQ-19)", () => {
   assert.ok(sameView(galaxy, exploring));
   assert.ok(sameView(exploring, further));
   assert.ok(!sameView(exploring, parseView("?library=example&period=6month&explore=Justice", true)));
+});
+
+/* ─── exploring from a genre or an artist ────────────────────────────── */
+
+test("exploring from nowhere has an address, and so has every place in it", () => {
+  const id = "8f6bd1e4-fbe1-4f50-aa9b-94c450ec0f11";
+  for (const [search, place] of [
+    ["?view=explore", null],
+    ["?view=explore&genre=trip+hop", { kind: "genre", name: "trip hop" }],
+    ["?view=explore&artist=Portishead", { kind: "artist", name: "Portishead" }],
+    [`?view=explore&artist=Portishead&id=${id}`, { kind: "artist", name: "Portishead", id }],
+  ] as const) {
+    const view = parseView(search, true);
+    assert.equal(view.mode, "discover");
+    assert.deepEqual(view.place, place);
+    assert.equal(toSearch(view), search);
+  }
+});
+
+test("a malformed place is the start, and a malformed id is no id", () => {
+  assert.equal(parseView("?view=explore&genre=%00", false).place, null);
+  assert.equal(parseView(`?view=explore&artist=${"x".repeat(121)}`, false).place, null);
+  assert.deepEqual(parseView("?view=explore&artist=Air&id=<b>", false).place, {
+    kind: "artist",
+    name: "Air",
+  });
+});
+
+test("two places are one view, and a map is another", () => {
+  const start = parseView("?view=explore", false);
+  assert.ok(sameView(start, parseView("?view=explore&genre=jazz", false)));
+  assert.ok(!sameView(start, parseView("", false)));
+  assert.ok(!sameView(parseView("?view=timeline", false), start));
+});
+
+test("a genre and a band of the same name are two places", () => {
+  assert.ok(!samePlace({ kind: "genre", name: "techno" }, { kind: "artist", name: "Techno" }));
+  assert.ok(samePlace({ kind: "artist", name: "Bjork" }, { kind: "artist", name: "Björk", id: "x" }));
 });

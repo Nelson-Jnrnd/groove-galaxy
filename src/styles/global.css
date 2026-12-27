@@ -1452,3 +1452,190 @@ p { margin: 0; }
   .detail__temporal,
   .detail__links { clear: left; }
 }
+
+/* ---------- exploring from a genre or an artist ---------- */
+.caption__go--alt { color: var(--text); background: none; box-shadow: inset 0 0 0 1px var(--gold); }
+.caption__go--alt:hover { color: var(--gold); background: none; }
+.finder__dot--genre { width: 0.7rem; height: 0.7rem; background: none; border: 2px solid; }
+input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.4); }
+
+/* No map here, so nothing that belongs to one. */
+.stage[data-view] #canvas,
+.stage[data-view] .controls,
+.stage[data-view] .legend,
+.stage[data-view] .cluster,
+.stage[data-view] .stage__a11y,
+.stage[data-view] .stage__note,
+.stage[data-view] #detail,
+.app:has(.stage[data-view]) .timeline { display: none !important; }
+.app:has(.stage[data-view]) .caption__scope { color: var(--text-dim); }
+
+.stage[data-view] .explore__status { color: var(--text); font-size: 0.86rem; border: 1px solid var(--border-strong); padding: 0.5rem 0.7rem; }
+
+.start { position: absolute; inset: 0; z-index: 3; background: var(--bg); }
+.start__exit { position: absolute; top: var(--pad); left: var(--pad); z-index: 3; padding: 0.6rem 0.7rem; }
+.start__ask {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + 14px);
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  width: min(24rem, calc(100% - 2 * var(--pad)));
+  text-align: center;
+}
+.start__h { margin: 0 0 0.9rem; font-size: 1.45rem; font-weight: 500; letter-spacing: -0.015em; line-height: 1.25; }
+.start__ask .finder__input { padding: 0.72rem 0.95rem; font-size: 1rem; border-radius: 10px; }
+.start .finder__input::placeholder,
+.start .finder__plays { color: #8f8c83; }
+.start__ask .finder__results {
+  left: 0;
+  right: 0;
+  width: auto;
+  max-height: 19rem;
+  text-align: left;
+  background: var(--bg-soft);
+}
+.start__ask .finder__result { min-height: 2.75rem; font-size: 0.92rem; }
+.start__try { margin-top: 0.35rem; font-size: 0.86rem; color: var(--text-dim); }
+.start__try button {
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+  padding: 0.7rem 0;
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 4px;
+}
+.start__try button:hover { color: var(--green); }
+
+.sky { position: absolute; inset: 0; }
+.sky__lines { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sky__lines ellipse { fill: none; stroke: rgba(236, 233, 225, 0.11); }
+.sky__lines ellipse.is-near { stroke: color-mix(in srgb, var(--c) 65%, transparent); }
+.star {
+  position: absolute;
+  left: 0;
+  top: 0;
+  min-width: 44px;
+  min-height: 44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+  color: #c9c6bc;
+  font-family: var(--sans);
+  font-size: 0.8rem;
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+}
+.star__name { text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 5px var(--bg); }
+.star__disc {
+  position: relative;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1.4px solid var(--c);
+  background: color-mix(in srgb, var(--c) 50%, var(--bg));
+}
+.star--lead { font-size: 0.92rem; font-weight: 500; color: var(--text); }
+.star:hover,
+.star:focus-visible { color: #fff; z-index: 2; }
+.star:hover .star__disc,
+.star:focus-visible .star__disc { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
+.star.is-off { opacity: 0.22; }
+.star__moon {
+  position: absolute;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--c) 50%, var(--bg));
+  border: 1.2px solid var(--c);
+}
+.star--family { padding-top: 10px; gap: 7px; white-space: normal; }
+.sky__title {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  width: 7rem;
+  font-size: 1.1rem;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+}
+.sky__orbit { position: absolute; border: 1px solid var(--border-strong); border-radius: 50%; }
+.sky__up { position: absolute; left: var(--pad); top: 0; z-index: 3; padding: 0.95rem 0.8rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .star { transition: opacity 0.2s ease; }
+}
+
+.detail__listen { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.listen {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  padding: 0.45rem 0.75rem;
+  color: var(--text);
+  background: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.2;
+}
+.listen:hover { color: var(--gold); border-color: var(--gold-soft); text-decoration: none; }
+.listen--more { margin-left: auto; color: var(--text-dim); }
+.near__badge--visited { color: var(--gold); }
+.route { margin: 0.5rem 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; font-size: 0.85rem; }
+.route li:not(:last-child)::after { content: "→"; margin-left: 0.4rem; color: var(--text-faint); }
+.route__stop {
+  appearance: none;
+  -webkit-appearance: none;
+  background: none;
+  border: 0;
+  padding: 0.2rem 0;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text-dim);
+}
+.route__stop:hover { color: var(--text); text-decoration: underline; }
+
+@media (max-width: 62rem) and (min-width: 44.01rem) {
+  .start__ask { width: 19rem; }
+  .start__h { font-size: 1.25rem; }
+}
+@media (max-width: 44rem) {
+  .start__exit { min-height: 2.75rem; }
+  .start__ask { top: 4.35rem; transform: translateX(-50%); }
+  .start__h { font-size: 1.22rem; margin-bottom: 0.65rem; }
+  .sky { top: 13.1rem; }
+  .star { font-size: 0.9rem; }
+
+  /* In a System the picture needs the room more than its caption does. */
+  .app:has(.stage[data-view="place"]) .caption { display: none; }
+  .stage[data-view] #explore-info { display: none; }
+  .detail--explore.is-peek { max-height: none; padding-block: 0.7rem; animation: none; }
+  .is-peek .detail__art { margin-bottom: 0; }
+  .is-peek .detail__body > :not(.detail__kicker, .detail__title, .detail__listen) { display: none; }
+  .is-peek .detail__title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+/* A phone on its side: the question on the left, the sky on the right. */
+@media (max-height: 38rem) and (min-width: 44.01rem) {
+  .start__ask { left: var(--pad); transform: translateY(-50%); width: 38%; }
+  .sky { left: 42%; }
+}
+@media (pointer: coarse) {
+  .listen { padding: 0.75rem 0.9rem; }
+  .route__stop { padding: 0.65rem 0; }
+}

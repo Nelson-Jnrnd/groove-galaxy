@@ -333,6 +333,61 @@ export function buildSystem(input: SystemInput): System {
   };
 }
 
+/* ─── a genre's System ───────────────────────────────────────────────── */
+
+/** Of the artists around a genre, how many are its best known. */
+const HEADLINERS = 10;
+
+export interface GenreMember {
+  name: string;
+  /** How far people agree that they are this genre. */
+  match: number;
+  listeners: number;
+  cover: string;
+  /** Their leading style besides this genre. */
+  style?: string;
+}
+
+/**
+ * A genre with its artists around it, the truest to it closest.
+ *
+ * `members` come best first. The first ten are names to recognise; the other
+ * places go to less heard ones the genre fits best, because a start made of
+ * nothing but household names leads nowhere new. `keep` is the artist the
+ * visitor came from, who stays on screen if they play this at all.
+ *
+ * `match` is here only the order, evenly spread, and not a percentage of
+ * anything: how much people agree is too often a tie to place anybody by.
+ */
+export function buildGenreSystem(
+  genre: string,
+  members: GenreMember[],
+  explored = new Set<string>(),
+  { keep = null as string | null, limit = SYSTEM_LIMIT } = {},
+): System {
+  const chosen = members.slice(0, Math.min(HEADLINERS, limit));
+  const rest = members
+    .slice(chosen.length)
+    .sort((a, b) => b.match - a.match || a.listeners - b.listeners || a.name.localeCompare(b.name));
+  chosen.push(...rest.splice(0, limit - chosen.length));
+  const from = keep && rest.find((m) => norm(m.name) === norm(keep));
+  if (from) chosen[chosen.length - 1] = from;
+
+  chosen.sort((a, b) => b.match - a.match || b.listeners - a.listeners || a.name.localeCompare(b.name));
+  return {
+    anchor: { name: genre, image: "", status: "frontier" },
+    neighbours: chosen.map((m, i) => ({
+      name: m.name,
+      image: m.cover,
+      status: explored.has(norm(m.name)) ? "explored" : "frontier",
+      match: 1 - (i / Math.max(chosen.length, 1)) * 0.9,
+      listeners: m.listeners || undefined,
+      tag: m.style,
+    })),
+    overflow: [],
+  };
+}
+
 function describe(
   name: string,
   galaxy: Map<string, Artist>,
@@ -364,6 +419,8 @@ function describe(
 
 export interface TrailEntry {
   name: string;
+  /** A genre can be a stop too, in the exploration that has no Galaxy. */
+  kind?: "genre" | "artist";
   status: ExploreNode["status"];
 }
 
@@ -380,6 +437,10 @@ export interface ExploreState {
   explored: Set<string>;
 }
 
+/** What tells two stops apart: a genre may share its name with an artist. */
+export const stopKey = (stop: Pick<TrailEntry, "name" | "kind">) =>
+  stop.kind === "genre" ? `genre:${norm(stop.name)}` : norm(stop.name);
+
 export function beginExploration(
   origin: ExploreOrigin,
   anchor: TrailEntry,
@@ -395,11 +456,11 @@ export function beginExploration(
  * breadcrumb a route rather than a log.
  */
 export function travel(state: ExploreState, to: TrailEntry): ExploreState {
-  const key = norm(to.name);
+  const key = stopKey(to);
   const trail = state.trail;
-  if (trail.length && norm(trail[trail.length - 1].name) === key) return state;
+  if (trail.length && stopKey(trail[trail.length - 1]) === key) return state;
 
-  const at = trail.findIndex((e) => norm(e.name) === key);
+  const at = trail.findIndex((e) => stopKey(e) === key);
   const next =
     at >= 0 ? trail.slice(0, at + 1) : [...trail, to];
   return markExplored({ ...state, trail: next });
@@ -424,7 +485,7 @@ export function previousAnchor(state: ExploreState): TrailEntry | null {
 function markExplored(state: ExploreState): ExploreState {
   const explored = new Set(state.explored);
   for (const entry of state.trail) {
-    if (entry.status !== "galaxy") explored.add(norm(entry.name));
+    if (entry.status !== "galaxy") explored.add(stopKey(entry));
   }
   return { ...state, explored };
 }

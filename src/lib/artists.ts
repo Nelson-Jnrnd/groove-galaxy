@@ -11,7 +11,9 @@
  * the thing the map is waiting on.
  */
 import * as cache from "./cache.ts";
+import { rankGenreArtists, type GenreArtist, type TaggedArtist } from "./genres.ts";
 import { norm } from "./names.ts";
+import { shelved } from "./shelf.ts";
 
 const LABS = "https://labs.api.listenbrainz.org";
 const LISTENBRAINZ = "https://api.listenbrainz.org/1";
@@ -177,7 +179,10 @@ const call = (url: string, priority: Priority, body?: unknown) =>
 /** MusicBrainz allows one request a second, so these wait in line. */
 let musicBrainzTurn: Promise<unknown> = Promise.resolve();
 function callMusicBrainz(path: string): Promise<unknown> {
-  const mine = musicBrainzTurn.then(() => call(`${MUSICBRAINZ}${path}`, "urgent"));
+  const mine = musicBrainzTurn.then(() =>
+    // It is often too busy for a moment, so it gets asked more often.
+    schedule(() => ask(`${MUSICBRAINZ}${path}`, TRIES), "urgent"),
+  );
   musicBrainzTurn = mine.catch(() => {}).then(() => sleep(1000));
   return mine;
 }
@@ -271,6 +276,25 @@ export function namesFor(seeds: Seed[] = []): Names {
   }
   return names;
 }
+
+/**
+ * Take in artists that came with everything but their neighbours. A name
+ * that already means somebody keeps its meaning.
+ */
+export function introduce(seeds: Seed[]) {
+  for (const artist of seeds) {
+    if (!seeded.has(artist.id)) seeded.set(artist.id, artist);
+    const key = norm(artist.name);
+    if (!identities.has(key)) identities.set(key, { id: artist.id, recording: "" });
+  }
+}
+
+/** Settle which artist a name means, when a link says so. */
+export const settle = (name: string, id: string) =>
+  void identities.set(norm(name), { id, recording: "" });
+
+/** The id behind a name, if it has come by already. */
+export const knownId = (name: string) => identities.get(norm(name))?.id || undefined;
 
 /** Speak the names of another library from here on. */
 export function use(names: Names) {
@@ -426,6 +450,10 @@ const NOBODY = new Set([
   "125ec42a-7229-4250-afc5-e057484327fe",
 ]);
 
+/** Where the neighbours of well-known artists are that ship with the page. */
+let shelf = "";
+export const stock = (url: string) => void (shelf = url);
+
 /** Only the head is ever consulted. */
 const NEIGHBOURS = 40;
 
@@ -442,7 +470,11 @@ export async function similar(
 ): Promise<SimilarArtist[]> {
   const id = await idOf(name, urgent);
   if (!id) return [];
-  const list = seeded.get(id)?.similar ?? (await neighbours(id, urgent));
+  const list =
+    seeded.get(id)?.similar ??
+    // Somebody is waiting, and the live answer can take many seconds.
+    (urgent && shelf ? await shelved(shelf, id).catch(() => null) : null) ??
+    (await neighbours(id, urgent));
   const top = list[0]?.score || 1;
   const near: SimilarArtist[] = [];
   for (const n of list) {
@@ -464,6 +496,7 @@ const neighbours = (id: string, urgent: boolean) =>
       urgent ? "urgent" : "normal",
       [{ artist_mbids: [id], algorithm: ALGORITHM }],
     );
+    const seen = new Set<string>();
     return rows(answer)
       .map((r) => ({
         id: textOf(r.artist_mbid),
@@ -474,6 +507,8 @@ const neighbours = (id: string, urgent: boolean) =>
         (n) => n.id && n.name && n.score > 0 && n.id !== id && !NOBODY.has(n.id),
       )
       .sort((a, b) => b.score - a.score)
+      // One answer in a hundred lists somebody twice.
+      .filter((n) => !seen.has(n.id) && seen.add(n.id))
       .slice(0, NEIGHBOURS);
   });
 
@@ -547,6 +582,8 @@ export async function listeners(
 ): Promise<number> {
   const id = await idOf(name, urgent);
   if (!id) return 0;
+  const own = seeded.get(id)?.listeners;
+  if (own) return own;
   return cached("listeners", id, () =>
     readListeners(id, urgent ? "urgent" : "background"),
   );
@@ -666,6 +703,47 @@ export async function searchArtists(text: string, limit = 6): Promise<string[]> 
   return names.slice(0, limit);
 }
 
+/* ─── genres ─────────────────────────────────────────────────────────── */
+
+/** Weaker than this, a genre is a passing remark about an artist. */
+const TRUE_TO_GENRE = 0.2;
+const GENRE_ARTISTS = 30;
+
+/** Who plays a genre that didn't ship with the page, best first. */
+export const lookUpGenre = (genre: string, known: ReadonlySet<string>) =>
+  cached<GenreArtist[]>("genre", genre, async () => {
+    const query = `tag:"${genre.replace(/["\\]/g, "")}"`;
+    const answer = (await callMusicBrainz(
+      `/artist?query=${encodeURIComponent(query)}&fmt=json&limit=100`,
+    )) as Json | null;
+    const found = rows(answer?.artists).map((a): TaggedArtist & { tags: { name: string; count: number }[] } => ({
+      id: textOf(a.id),
+      name: textOf(a.name),
+      tags: rows(a.tags).map((t) => ({ name: textOf(t.name), count: Number(t.count) || 0 })),
+    }));
+    const heard = await Promise.all(found.map((a) => readListeners(a.id, "urgent")));
+    const ranked = rankGenreArtists(
+      found,
+      new Map(found.map((a, i) => [a.id, heard[i]])),
+      genre,
+      known,
+    );
+    const styles = new Map(
+      found.map((a) => [
+        a.id,
+        a.tags
+          .filter((t) => t.count > 0 && known.has(t.name.toLowerCase()))
+          .sort((x, y) => y.count - x.count)
+          .map((t) => t.name.toLowerCase())
+          .slice(0, 7),
+      ]),
+    );
+    return ranked
+      .filter((a) => a.match >= TRUE_TO_GENRE)
+      .slice(0, GENRE_ARTISTS)
+      .map((a) => ({ ...a, tags: styles.get(a.id) ?? [], cover: "" }));
+  });
+
 /* ─── answers that ship with the page ────────────────────────────────── */
 
 export interface Seed {
@@ -673,5 +751,7 @@ export interface Seed {
   id: string;
   tags: string[];
   cover: string;
-  similar: Neighbour[];
+  /** Left out when it has to be looked up. */
+  similar?: Neighbour[];
+  listeners?: number;
 }

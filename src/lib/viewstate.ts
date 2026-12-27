@@ -7,15 +7,37 @@
  * same history (§41), so one small parser owns the whole question and
  * both the map and the timeline read the answer rather than each guessing at
  * the query string.
+ *
+ * `?view=explore` is the third view, and the only one with no history behind
+ * it: a genre (`&genre=trip+hop`), an artist (`&artist=Portishead`), or with
+ * neither, the choice of where to start.
  */
 import type { LibraryId } from "./library.ts";
+import { norm } from "./names.ts";
 import { DEFAULT_PERIOD, parsePeriod, type Period } from "./period.ts";
+
+/** Somewhere to be in the exploration that starts from nobody's listening. */
+export interface Place {
+  kind: "genre" | "artist";
+  name: string;
+  /**
+   * The artist's MusicBrainz id, where it is known. It says which of several
+   * namesakes is meant, and saves a shared link the search by name.
+   */
+  id?: string;
+}
+
+/** A genre and an artist can share a name: there is a band called Techno. */
+export const placeKey = (place: Place) => `${place.kind}:${norm(place.name)}`;
+
+export const samePlace = (a: Place | null, b: Place | null) =>
+  a === b || Boolean(a && b && placeKey(a) === placeKey(b));
 
 export interface ViewState {
   library: LibraryId;
   /** The rolling window; kept even in timeline mode, so leaving restores it. */
   period: Period;
-  mode: "map" | "timeline";
+  mode: "map" | "timeline" | "discover";
   /** Selected historical frame, e.g. "2024". Null means "pick a sensible one". */
   frame: string | null;
   /**
@@ -29,6 +51,8 @@ export interface ViewState {
    * what lets `Return to Galaxy` put the visitor back where they were.
    */
   explore: string | null;
+  /** In "discover" only: where in it. Null is the screen it starts from. */
+  place?: Place | null;
 }
 
 /**
@@ -44,6 +68,17 @@ function parseExplore(raw: string | null): string | null {
   // Control characters are never part of a name and would land in the DOM.
   if (/[\u0000-\u001f\u007f]/.test(name)) return null;
   return name;
+}
+
+const MBID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+function parsePlace(params: URLSearchParams): Place | null {
+  const genre = parseExplore(params.get("genre"));
+  if (genre) return { kind: "genre", name: genre };
+  const name = parseExplore(params.get("artist"));
+  if (!name) return null;
+  const id = (params.get("id") || "").toLowerCase();
+  return MBID.test(id) ? { kind: "artist", name, id } : { kind: "artist", name };
 }
 
 const YEAR = /^\d{4}$/;
@@ -63,7 +98,13 @@ export function parseView(search: string, hasMine: boolean): ViewState {
   const library: LibraryId =
     hasMine && params.get("library") !== "example" ? "mine" : "example";
   const period = parsePeriod(params.get("period"));
-  const timeline = (params.get("view") || "").trim().toLowerCase() === "timeline";
+  const view = (params.get("view") || "").trim().toLowerCase();
+  if (view === "explore") {
+    return {
+      library, period, mode: "discover", frame: null, explore: null, place: parsePlace(params),
+    };
+  }
+  const timeline = view === "timeline";
   if (!timeline) {
     return {
       library,
@@ -93,6 +134,13 @@ export function parseView(search: string, hasMine: boolean): ViewState {
  */
 export function toSearch(state: ViewState): string {
   const params = new URLSearchParams();
+  if (state.mode === "discover") {
+    // Whose map was left behind says nothing about this one.
+    params.set("view", "explore");
+    if (state.place) params.set(state.place.kind, state.place.name);
+    if (state.place?.id) params.set("id", state.place.id);
+    return `?${params}`;
+  }
   if (state.library === "example") params.set("library", "example");
   if (state.mode === "timeline") {
     params.set("view", "timeline");
@@ -116,8 +164,10 @@ export function toSearch(state: ViewState): string {
  * Deliberately blind to `explore`: travelling between Systems changes the
  * URL and the history entry, but the Galaxy underneath is the same one and
  * must not be torn down and refetched to show a different neighbourhood.
+ * For the same reason, two places in "discover" are one view.
  */
 export function sameView(a: ViewState, b: ViewState): boolean {
+  if (a.mode === "discover" || b.mode === "discover") return a.mode === b.mode;
   return (
     a.library === b.library &&
     a.mode === b.mode &&

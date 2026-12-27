@@ -55,3 +55,9 @@ test("a name near an edge is moved inside, one off the canvas is not", () => {
   assert.equal(insideX(-20, 100, 400), -20);
   assert.equal(insideX(10, 900, 400), 200);
 });
+
+test("a name with no room below its bubble may go above it", () => {
+  const first = box(0, 3);
+  const moved = { ...box(10, 2), otherY: -30 };
+  assert.deepEqual(fitLabels([first, moved]).map((l) => l.y), [0, -30]);
+});

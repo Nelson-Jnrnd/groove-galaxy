@@ -28,6 +28,8 @@ export interface ImporterHost {
   onImported: (library: Library) => void;
   onDeleted: () => void;
   onShow: (library: LibraryId) => void;
+  /** Something to do while the file is on its way. */
+  onDiscover: () => void;
 }
 
 export function wireImporter(host: ImporterHost) {
@@ -83,6 +85,10 @@ export function wireImporter(host: ImporterHost) {
     else open();
   });
   $("import-close").addEventListener("click", () => dialog.close());
+  $("import-discover").addEventListener("click", () => {
+    dialog.close();
+    host.onDiscover();
+  });
   switchBtn.addEventListener("click", () => {
     dialog.close();
     host.onShow(shown === "mine" ? "example" : "mine");

@@ -7,7 +7,9 @@ click a bubble to see why it sits where it does.
 
 The history comes from the file Spotify gives anyone who asks for their own
 data. It is **read in the browser and stays there**: there is no server, no
-account and no key. Without a file, the page shows an invented listener.
+account and no key. Without a file, the page shows an invented listener, and
+**Explore by genre or artist** starts from a genre or an artist instead of
+from anybody's listening ([`docs/discover-spec.md`](./docs/discover-spec.md)).
 
 It answers a different question than the `/music` page on
 [nelson-j.ch](https://nelson-j.ch): that one says *what is playing right
@@ -50,6 +52,9 @@ src/
 │   ├── library.ts         # a history as columns, what a period covers, storage
 │   ├── example.ts         # the invented listener
 │   ├── artists.ts         # ListenBrainz and MusicBrainz: pooled, batched, cached
+│   ├── genres.ts          # genres and their artists, and finding one by name
+│   ├── shelf.ts           # similar artists that ship with the page
+│   ├── sky.ts             # which genres the start screen offers, in which colour
 │   ├── names.ts           # when two spellings are the same artist
 │   ├── cache.ts           # IndexedDB store, one lifetime per kind of entry
 │   ├── layout.ts          # MDS seed, force simulation (steppable), clustering
@@ -67,12 +72,15 @@ src/
 │   ├── map.ts             # rendering, interaction, and which view is on screen
 │   ├── timeline.ts        # the temporal controller (loaded only on demand)
 │   ├── explorer.ts        # System View: travelling outward (also on demand)
+│   ├── start.ts           # the genres to start exploring from (also on demand)
 │   ├── importer.ts        # the dialog a history comes in and goes out by
 │   ├── finder.ts          # the search box both of them use
 │   └── panel.ts           # rewriting a panel without losing the reader's place
 └── styles/global.css
 
 scripts/build-example.ts   # makes public/example.json
+scripts/build-genres.ts    # makes public/genres.json and genres-more.json
+scripts/build-similar.ts   # makes public/similar/, after the genres
 test/                      # node --test, no browser: the arithmetic and the URLs
 ```
 
