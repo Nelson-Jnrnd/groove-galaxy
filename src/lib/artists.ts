@@ -11,7 +11,9 @@
  * the thing the map is waiting on.
  */
 import * as cache from "./cache.ts";
-import { norm } from "./names.ts";
+import { rankGenreArtists, type GenreArtist, type TaggedArtist } from "./genres.ts";
+import { latinOf, needsLatin, norm, rememberLatin } from "./names.ts";
+import { shelved, type ShelvedNeighbour } from "./shelf.ts";
 
 const LABS = "https://labs.api.listenbrainz.org";
 const LISTENBRAINZ = "https://api.listenbrainz.org/1";
@@ -28,6 +30,10 @@ const CONCURRENCY = 8;
 export interface SimilarArtist {
   name: string;
   match: number;
+  id?: string;
+  /** Known for the ones that ship with the page. */
+  listeners?: number;
+  styles?: string[];
 }
 
 /** An artist to look up: the tracks are what tells two namesakes apart. */
@@ -176,8 +182,10 @@ const call = (url: string, priority: Priority, body?: unknown) =>
 
 /** MusicBrainz allows one request a second, so these wait in line. */
 let musicBrainzTurn: Promise<unknown> = Promise.resolve();
-function callMusicBrainz(path: string): Promise<unknown> {
-  const mine = musicBrainzTurn.then(() => call(`${MUSICBRAINZ}${path}`, "urgent"));
+function callMusicBrainz(path: string, tries: number): Promise<unknown> {
+  const mine = musicBrainzTurn.then(() =>
+    schedule(() => ask(`${MUSICBRAINZ}${path}`, tries), "urgent"),
+  );
   musicBrainzTurn = mine.catch(() => {}).then(() => sleep(1000));
   return mine;
 }
@@ -272,14 +280,33 @@ export function namesFor(seeds: Seed[] = []): Names {
   return names;
 }
 
+/**
+ * Take in artists that came with everything but their neighbours. A name
+ * that already means somebody keeps its meaning.
+ */
+export function introduce(seeds: Seed[]) {
+  for (const artist of seeds) {
+    if (!seeded.has(artist.id)) seeded.set(artist.id, artist);
+    rememberLatin(artist.name, artist.latin);
+    const key = norm(artist.name);
+    if (!identities.has(key)) identities.set(key, { id: artist.id, recording: "" });
+  }
+}
+
+/** The id behind a name, if it has come by already. */
+export const knownId = (name: string) => identities.get(norm(name))?.id || undefined;
+
+/** The name of the artist with this id, if they have come by already. */
+export const nameOf = (id: string) => ownNames.get(id) ?? seeded.get(id)?.name;
+
 /** Speak the names of another library from here on. */
 export function use(names: Names) {
   ({ identities, own: ownNames, seeded } = names);
 }
 
-function remember(name: string, identity: Identity) {
+function remember(name: string, identity: Identity, { identities, own }: Pick<Names, "identities" | "own">) {
   identities.set(norm(name), identity);
-  if (!ownNames.has(identity.id)) ownNames.set(identity.id, name);
+  if (!own.has(identity.id)) own.set(identity.id, name);
 }
 
 const LOOKUP_BATCH = 100;
@@ -308,13 +335,15 @@ export const plainTitle = (title: string) =>
  */
 export async function identify(list: Known[]): Promise<Set<string>> {
   const era = cache.era();
+  // Another library may be speaking by the time the answers are in.
+  const names = { identities, own: ownNames };
   const unknown: Known[] = [];
   await Promise.all(
     list.map(async (artist) => {
-      if (identities.has(norm(artist.name))) return;
+      if (names.identities.has(norm(artist.name))) return;
       const hit = await cache.get<Identity>("who", artist.name);
       if (!hit) unknown.push(artist);
-      else if (hit.id) remember(artist.name, hit);
+      else if (hit.id) remember(artist.name, hit, names);
     }),
   );
   // The most played first, so that they get to keep a contested name.
@@ -358,7 +387,7 @@ export async function identify(list: Known[]): Promise<Set<string>> {
   for (const artist of unknown) {
     const found = [...(votes.get(artist)?.values() ?? [])]
       .sort((a, b) => b.votes - a.votes)[0];
-    if (found) remember(artist.name, { id: found.id, recording: found.recording });
+    if (found) remember(artist.name, { id: found.id, recording: found.recording }, names);
     // "Nobody by that name" is worth keeping too, but only if it was said.
     if (!found && unasked.has(artist)) lost.add(artist.name);
     else if (era === cache.era()) {
@@ -397,9 +426,21 @@ export function met(name: string): boolean {
   return true;
 }
 
+/**
+ * What a question about an artist can come with. With an `id` it is about
+ * exactly that one, whoever else the name may mean.
+ */
+interface About {
+  urgent?: boolean;
+  id?: string;
+}
+
 /** The id behind a name, searching for it only when somebody is waiting. */
-async function idOf(name: string, urgent: boolean): Promise<string> {
-  const known = identities.get(norm(name));
+async function idOf(name: string, { urgent = false, id }: About): Promise<string> {
+  if (id) return id;
+  // Another library may be speaking by the time the answer is in.
+  const table = identities;
+  const known = table.get(norm(name));
   if (known) return known.id;
   if (!urgent) return "";
   // Kept apart from "who": going by the name alone is a guess, and must not
@@ -408,7 +449,7 @@ async function idOf(name: string, urgent: boolean): Promise<string> {
     const same = (await searchByName(name)).filter((m) => norm(m.name) === norm(name));
     return { id: same[0]?.id ?? "", recording: "" };
   });
-  if (found.id) identities.set(norm(name), found);
+  if (found.id) table.set(norm(name), found);
   return found.id;
 }
 
@@ -426,6 +467,10 @@ const NOBODY = new Set([
   "125ec42a-7229-4250-afc5-e057484327fe",
 ]);
 
+/** Where the neighbours of well-known artists are that ship with the page. */
+let shelf = "";
+export const stock = (url: string) => void (shelf = url);
+
 /** Only the head is ever consulted. */
 const NEIGHBOURS = 40;
 
@@ -438,21 +483,34 @@ const NEIGHBOURS = 40;
  */
 export async function similar(
   name: string,
-  { urgent = false }: { urgent?: boolean } = {},
+  about: About = {},
 ): Promise<SimilarArtist[]> {
-  const id = await idOf(name, urgent);
+  const { urgent = false } = about;
+  const [table, own, seeds] = [identities, ownNames, seeded];
+  const id = await idOf(name, about);
   if (!id) return [];
-  const list = seeded.get(id)?.similar ?? (await neighbours(id, urgent));
+  const list: (Neighbour & Partial<ShelvedNeighbour>)[] =
+    seeds.get(id)?.similar ??
+    // Somebody is waiting, and the live answer can take many seconds.
+    (urgent && shelf ? await shelved(shelf, id).catch(() => null) : null) ??
+    (await neighbours(id, urgent));
   const top = list[0]?.score || 1;
   const near: SimilarArtist[] = [];
   for (const n of list) {
-    const shown = ownNames.get(n.id) ?? n.name;
-    const holder = identities.get(norm(shown));
-    if (!holder) identities.set(norm(shown), { id: n.id, recording: "" });
+    const shown = own.get(n.id) ?? n.name;
+    rememberLatin(shown, n.latin);
+    const holder = table.get(norm(shown));
+    if (!holder) table.set(norm(shown), { id: n.id, recording: "" });
     // Somebody else of the same name as an artist in the library. Everything
     // past here goes by name, and would take them for that artist.
-    else if (holder.id !== n.id && ownNames.has(holder.id)) continue;
-    near.push({ name: shown, match: n.score / top });
+    else if (holder.id !== n.id && own.has(holder.id)) continue;
+    near.push({
+      name: shown,
+      match: n.score / top,
+      id: n.id,
+      ...(n.listeners && { listeners: n.listeners }),
+      ...(n.styles && { styles: n.styles }),
+    });
   }
   return near;
 }
@@ -464,6 +522,7 @@ const neighbours = (id: string, urgent: boolean) =>
       urgent ? "urgent" : "normal",
       [{ artist_mbids: [id], algorithm: ALGORITHM }],
     );
+    const seen = new Set<string>();
     return rows(answer)
       .map((r) => ({
         id: textOf(r.artist_mbid),
@@ -474,12 +533,14 @@ const neighbours = (id: string, urgent: boolean) =>
         (n) => n.id && n.name && n.score > 0 && n.id !== id && !NOBODY.has(n.id),
       )
       .sort((a, b) => b.score - a.score)
+      // One answer in a hundred lists somebody twice.
+      .filter((n) => !seen.has(n.id) && seen.add(n.id))
       .slice(0, NEIGHBOURS);
   });
 
 /** An artist's id and raw neighbours, for building the example. */
 export async function describe(name: string) {
-  const id = await idOf(name, false);
+  const id = await idOf(name, {});
   return { id, neighbours: id ? await neighbours(id, false) : [] };
 }
 
@@ -521,9 +582,10 @@ export function stylesIn(tags: Json[]): string[] {
 /** An artist's styles, used to name groups and to sort a System into slices. */
 export async function tags(
   name: string,
-  { urgent = false }: { urgent?: boolean } = {},
+  about: About = {},
 ): Promise<string[]> {
-  const id = await idOf(name, urgent);
+  const { urgent = false } = about;
+  const id = await idOf(name, about);
   if (!id) return [];
   return (
     seeded.get(id)?.tags ??
@@ -543,10 +605,13 @@ const readListeners = gathered<number>(1000, 0, async (ids, priority) => {
 /** How many ListenBrainz users have ever played an artist. */
 export async function listeners(
   name: string,
-  { urgent = false }: { urgent?: boolean } = {},
+  about: About = {},
 ): Promise<number> {
-  const id = await idOf(name, urgent);
+  const { urgent = false } = about;
+  const id = await idOf(name, about);
   if (!id) return 0;
+  const own = seeded.get(id)?.listeners;
+  if (own) return own;
   return cached("listeners", id, () =>
     readListeners(id, urgent ? "urgent" : "background"),
   );
@@ -599,13 +664,15 @@ export function albumCover(records: Json[]): string {
  */
 export async function artwork(
   name: string,
-  { urgent = false }: { urgent?: boolean } = {},
+  about: About = {},
 ): Promise<string> {
-  const id = await idOf(name, urgent);
+  const { urgent = false } = about;
+  const id = await idOf(name, about);
   if (!id) return "";
   const own = seeded.get(id)?.cover;
   if (own) return own;
-  const { recording } = identities.get(norm(name))!;
+  const known = identities.get(norm(name));
+  const recording = known?.id === id ? known.recording : "";
   const priority = urgent ? "urgent" : "background";
   return cached("art", id, async () => {
     const familiar = recording && (await readTrackCovers(recording, priority));
@@ -632,11 +699,18 @@ interface Match {
 async function searchByName(text: string): Promise<Match[]> {
   const words = escapeQuery(text.trim());
   // The last word may still be half typed.
-  const query = `artist:"${words}"^4 OR artist:(${words.replace(/\s+/g, " AND ")}*)`;
+  // By any name they go by: Joe Hisaishi is filed as 久石譲.
+  const query = `artist:"${words}"^4 OR alias:"${words}"^4 OR artist:(${words.replace(/\s+/g, " AND ")}*)`;
   const answer = (await callMusicBrainz(
     `/artist?query=${encodeURIComponent(query)}&fmt=json&limit=100`,
+    URGENT_TRIES,
   )) as Json | null;
-  const found = rows(answer?.artists)
+  const artists = rows(answer?.artists);
+  for (const a of artists) {
+    const name = textOf(a.name);
+    if (needsLatin(name)) rememberLatin(name, latinOf(a));
+  }
+  const found = artists
     .map((a) => ({ id: textOf(a.id), name: textOf(a.name) }))
     .filter((a) => a.id && a.name && !NOBODY.has(a.id));
   // MusicBrainz ranks by spelling only, which puts five unknown namesakes
@@ -651,20 +725,67 @@ async function searchByName(text: string): Promise<Match[]> {
  * Artists by name, for travelling to one that isn't on screen. Not cached:
  * it answers half-typed words, and nobody types the same half twice.
  */
-export async function searchArtists(text: string, limit = 6): Promise<string[]> {
-  const names: string[] = [];
+export async function searchArtists(
+  text: string,
+  limit = 6,
+): Promise<{ name: string; id: string }[]> {
+  const names: { name: string; id: string }[] = [];
+  const [table, own] = [identities, ownNames];
   const found = await searchByName(text);
   // Hardly anybody plays the rest, so there is nothing to say about them.
   const known = found.filter((a) => a.users >= WORTH_SUGGESTING);
   for (const { id, name } of known.length ? known : found) {
-    const shown = ownNames.get(id) ?? name;
+    const shown = own.get(id) ?? name;
     // Of several namesakes, the best known is the one the name leads to.
-    if (names.some((n) => norm(n) === norm(shown))) continue;
-    names.push(shown);
-    if (!identities.has(norm(shown))) identities.set(norm(shown), { id, recording: "" });
+    if (names.some((n) => norm(n.name) === norm(shown))) continue;
+    names.push({ name: shown, id });
+    if (!table.has(norm(shown))) table.set(norm(shown), { id, recording: "" });
   }
   return names.slice(0, limit);
 }
+
+/* ─── genres ─────────────────────────────────────────────────────────── */
+
+/** Weaker than this, a genre is a passing remark about an artist. */
+const TRUE_TO_GENRE = 0.2;
+const GENRE_ARTISTS = 30;
+
+/** Who plays a genre that didn't ship with the page, best first. */
+export const lookUpGenre = (genre: string, known: ReadonlySet<string>) =>
+  cached<GenreArtist[]>("genre", genre, async () => {
+    const query = `tag:"${genre.replace(/["\\]/g, "")}"`;
+    const answer = (await callMusicBrainz(
+      `/artist?query=${encodeURIComponent(query)}&fmt=json&limit=100`,
+      // It is often too busy for a moment, and there is nobody else to ask.
+      TRIES,
+    )) as Json | null;
+    const found = rows(answer?.artists).map((a): TaggedArtist & { tags: { name: string; count: number }[] } => ({
+      id: textOf(a.id),
+      name: textOf(a.name),
+      tags: rows(a.tags).map((t) => ({ name: textOf(t.name), count: Number(t.count) || 0 })),
+    }));
+    const heard = await Promise.all(found.map((a) => readListeners(a.id, "urgent")));
+    const ranked = rankGenreArtists(
+      found,
+      new Map(found.map((a, i) => [a.id, heard[i]])),
+      genre,
+      known,
+    );
+    const styles = new Map(
+      found.map((a) => [
+        a.id,
+        a.tags
+          .filter((t) => t.count > 0 && known.has(t.name.toLowerCase()))
+          .sort((x, y) => y.count - x.count)
+          .map((t) => t.name.toLowerCase())
+          .slice(0, 7),
+      ]),
+    );
+    return ranked
+      .filter((a) => a.match >= TRUE_TO_GENRE)
+      .slice(0, GENRE_ARTISTS)
+      .map((a) => ({ ...a, tags: styles.get(a.id) ?? [], cover: "" }));
+  });
 
 /* ─── answers that ship with the page ────────────────────────────────── */
 
@@ -673,5 +794,8 @@ export interface Seed {
   id: string;
   tags: string[];
   cover: string;
-  similar: Neighbour[];
+  /** Left out when it has to be looked up. */
+  similar?: Neighbour[];
+  listeners?: number;
+  latin?: string;
 }

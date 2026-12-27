@@ -11,7 +11,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
 
   <main class="app" id="map">
     <!-- ─── The map ─── -->
-    <div class="stage" id="stage" data-state="loading" data-example={`${base}/example.json`}>
+    <div class="stage" id="stage" data-state="loading" data-example={`${base}/example.json`} data-genres={`${base}/genres.json`} data-genres-more={`${base}/genres-more.json`} data-similar={`${base}/similar`}>
       <canvas id="canvas" class="stage__canvas"></canvas>
 
       <!--
@@ -187,6 +187,42 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
         hidden
       ></aside>
 
+      <!--
+        Exploring from nobody's listening (docs/discover-spec.md): the
+        question it starts with. The genres around it are put there by
+        scripts/start.ts, as real buttons.
+      -->
+      <section class="start" id="start" aria-labelledby="start-h" hidden>
+        <button type="button" class="explore__btn start__exit" id="start-exit">← Exit to map</button>
+        <div class="start__ask" id="start-ask">
+          <h1 class="start__h" id="start-h" tabindex="-1">Where do you want to start?</h1>
+          <div class="finder">
+            <label class="sr-only" for="start-search">Find a genre or an artist</label>
+            <input
+              id="start-search"
+              class="finder__input"
+              type="search"
+              placeholder="A genre or an artist…"
+              autocomplete="off"
+              spellcheck="false"
+              role="combobox"
+              aria-expanded="false"
+              aria-controls="start-results"
+              aria-autocomplete="list"
+            />
+            <ul class="finder__results" id="start-results" role="listbox" aria-label="Matching genres and artists" hidden></ul>
+          </div>
+          <p class="start__note" id="start-note" hidden></p>
+          <p class="start__try">
+            or try
+            <button type="button" data-artist="Daft Punk">Daft Punk</button>,
+            <button type="button" data-artist="Nina Simone">Nina Simone</button>,
+            <button type="button" data-artist="Metallica">Metallica</button>
+          </p>
+        </div>
+        <div class="sky" id="start-sky" role="group" aria-label="Genres to start from. Move between them with the arrow keys."></div>
+      </section>
+
       <!-- ─── Exploration Mode (EXP §9–§11) ─── -->
       <div class="explore" id="explore" hidden>
         <div class="explore__bar">
@@ -282,6 +318,9 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
         <button type="button" class="caption__link" id="import-open">
           Map your own Spotify listening
         </button>
+        <button type="button" class="caption__link" id="discover-open">
+          Explore by genre or artist
+        </button>
         <button
           type="button"
           class="caption__link"
@@ -320,7 +359,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             <h3>Wait for the file</h3>
             <p>
               Spotify emails you again when it is ready. That can take up to
-              30 days, and is often quicker.
+              30 days, and is often quicker. Meanwhile, you can
+              <button type="button" class="caption__link" id="import-discover">explore by genre or artist</button>.
             </p>
           </li>
           <li>
@@ -436,6 +476,17 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             showing" — which depends on the period you picked. An artist
             played only once or twice isn't on the map either, so it is not a
             claim that they were never listened to.
+          </dd>
+
+          <dt>Exploring without a history</dt>
+          <dd>
+            “Explore by genre or artist” needs no file and no account. A
+            genre stands in the middle with sixteen of its artists around it:
+            ten of the best known, and six less heard ones it fits closely.
+            The closer they are, the more MusicBrainz's users agree that this
+            is their genre. Around an artist, closer means more often played
+            by the same people. In both, bigger means better known, and the
+            slices are styles. Choosing anything that has a name goes there.
           </dd>
 
           <dt>Where it comes from</dt>

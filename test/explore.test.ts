@@ -17,7 +17,9 @@ import {
   back,
   deadEnd,
   beginExploration,
+  buildGenreSystem,
   buildSystem,
+  sortByStyle,
   currentAnchor,
   describeSystem,
   galaxyIndex,
@@ -597,4 +599,79 @@ test("layoutSystem spreads a focused tag's own members across its bigger arc", (
         1e-6,
     );
   }
+});
+
+/* ─── a genre's System ───────────────────────────────────────────────── */
+
+const members = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    name: `Artist ${i}`,
+    match: i < 10 ? 0.5 : i / 100,
+    listeners: 1000 - i,
+    cover: "",
+    styles: i % 2 ? ["dub"] : [],
+  }));
+
+test("a genre shows its best known artists, and leaves room for truer ones", () => {
+  const { neighbours, anchor } = buildGenreSystem("trip hop", members(30));
+  assert.equal(anchor.name, "trip hop");
+  const names = neighbours.map((n) => n.name);
+  assert.equal(names.length, 16);
+  for (let i = 0; i < 10; i++) assert.ok(names.includes(`Artist ${i}`));
+  // Of the rest, those the genre fits best rather than the next best known.
+  assert.ok(names.includes("Artist 29"));
+  assert.ok(!names.includes("Artist 10"));
+});
+
+test("around a genre, nobody shares a distance and the truest is closest", () => {
+  const { neighbours } = buildGenreSystem("trip hop", members(30));
+  const near = neighbours.map((n) => n.match!);
+  assert.equal(new Set(near).size, near.length);
+  assert.deepEqual(near, [...near].sort((a, b) => b - a));
+});
+
+test("the artist somebody came from stays in sight, and shows as visited", () => {
+  const { neighbours } = buildGenreSystem("trip hop", members(30), new Set(["artist 12"]), {
+    keep: { name: "artist 12" },
+  });
+  assert.equal(neighbours.length, 16);
+  assert.equal(neighbours.find((n) => n.name === "Artist 12")?.status, "explored");
+});
+
+test("a genre and an artist of the same name are two stops on the trail", () => {
+  let state = beginExploration({ kind: "galaxy" }, { name: "Techno", kind: "genre", status: "frontier" });
+  state = travel(state, { name: "Techno", kind: "artist", status: "frontier" });
+  assert.equal(state.trail.length, 2);
+  state = travel(state, { name: "Techno", kind: "genre", status: "frontier" });
+  assert.equal(state.trail.length, 1);
+});
+
+test("two artists of one name are two stops, once it is known who is who", () => {
+  const stop = (id?: string) => ({ name: "John Williams", kind: "artist" as const, status: "frontier" as const, id });
+  const state = beginExploration({ kind: "galaxy" }, stop("composer"));
+  assert.equal(travel(state, stop("guitarist")).trail.length, 2);
+  assert.equal(travel(state, stop()).trail.length, 1);
+});
+
+test("a style that nearly everybody shares doesn't sort anybody", () => {
+  const node = (...styles: string[]): ExploreNode => ({ name: styles.join(), image: "", status: "frontier", styles });
+  const nodes = [node("jazz", "hard bop"), node("jazz", "modal jazz"), node("jazz"), node("soul", "jazz")];
+  sortByStyle(nodes);
+  assert.deepEqual(nodes.map((n) => n.tag), ["hard bop", "modal jazz", "jazz", "soul"]);
+});
+
+test("the way back is to whom they came from, and never to a namesake", () => {
+  const input = {
+    anchor: "Coldplay",
+    galaxy: new Map(),
+    previous: "John Williams",
+    previousId: "guitarist",
+    reserve: 0,
+  };
+  const others = [{ name: "U2", match: 1, id: "u2" }];
+  const idIn = (similar: SimilarArtist[]) =>
+    buildSystem({ ...input, similar }).neighbours.filter((n) => n.name === "John Williams").map((n) => n.id);
+  assert.deepEqual(idIn(others), ["guitarist"]);
+  assert.deepEqual(idIn([...others, { name: "John Williams", match: 0.5, id: "composer" }]), ["guitarist"]);
+  assert.deepEqual(idIn([...others, { name: "John Williams", match: 0.5, id: "guitarist" }]), ["guitarist"]);
 });

@@ -35,6 +35,8 @@ export const TTL = {
   listeners: 30 * 24 * 3600e3,
   /** An artist's cover art changes about as often as their discography. */
   art: 30 * 24 * 3600e3,
+  /** Which artists a genre has, for the genres that don't ship with the page. */
+  genre: 30 * 24 * 3600e3,
 } as const;
 
 export type Kind = keyof typeof TTL;
@@ -46,7 +48,7 @@ export type Kind = keyof typeof TTL;
  * reload from asking again.
  */
 const EMPTY_TTL = 24 * 3600e3;
-const SHORT_WHEN_EMPTY = new Set<Kind>(["who", "guess", "similar", "tags", "art", "listeners"]);
+const SHORT_WHEN_EMPTY = new Set<Kind>(["who", "guess", "similar", "tags", "art", "listeners", "genre"]);
 
 const isEmpty = (value: unknown) =>
   value === "" ||
@@ -90,6 +92,7 @@ const KEEP: Record<Kind, number> = {
   /** A hundred come with one request. */
   who: 2,
   guess: 1,
+  genre: 1,
   /** One request each, and the same answer for every library. */
   similar: 3,
 };
