@@ -78,6 +78,12 @@ const LABEL_AT = 15;
  */
 const LANDMARKS = 30;
 const LANDMARK_AT = 6;
+/** How many of an artist's strongest ties are drawn while nobody is picked. */
+const RESTING_LINKS = 2;
+/** Zoomed in this far past the overview, the groups' names have gone. */
+const GROUP_NAMES_UNTIL = 2.6;
+/** Room above and below a group's name, on the plate it is written on. */
+const PLATE = 4;
 /** …and before its artwork is worth drawing rather than a flat disc. */
 const ART_AT = 10;
 /**
@@ -1425,7 +1431,7 @@ function boot(
     const h = Math.max(maxY - minY, 1);
     // The search box and the period row float over the top of the stage, so
     // the overview is fitted underneath them rather than behind them.
-    const free = Math.max(height - topInset, height * 0.5);
+    const free = Math.max(height - topInset - bottomInset, height * 0.5);
     fitScale = Math.min(width / w, free / h) * 0.94;
     // On a phone, fitting the whole map leaves every bubble a few pixels
     // across and unlabelled. Below that floor the default view zooms in
@@ -1434,11 +1440,13 @@ function boot(
     const readable = isNarrow() ? 15 / biggestRadius : 0;
     home.scale = Math.max(fitScale, readable);
     home.cx = (minX + maxX) / 2;
-    home.cy = (minY + maxY) / 2 - topInset / 2 / home.scale;
+    home.cy = (minY + maxY) / 2 - (topInset - bottomInset) / 2 / home.scale;
   }
 
   /** How far down the controls reach, kept while exploration hides them. */
   let topInset = 0;
+  /** …and how far up the periods do, which a phone has at the bottom. */
+  let bottomInset = 0;
   const controls = stage.querySelector<HTMLElement>(".controls");
 
   function resize() {
@@ -1453,7 +1461,17 @@ function boot(
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const turned = framed && narrow !== isNarrow();
     narrow = isNarrow();
-    if (controls?.offsetHeight) topInset = controls.offsetTop + controls.offsetHeight;
+    if (controls?.offsetHeight) {
+      const search = controls.querySelector<HTMLElement>(".finder")!;
+      const periods = controls.querySelector<HTMLElement>(".periods")!;
+      const top = controls.offsetTop;
+      const below = periods.offsetTop > height / 2;
+      topInset = top + Math.max(
+        search.offsetTop + search.offsetHeight,
+        below ? 0 : periods.offsetTop + periods.offsetHeight,
+      );
+      bottomInset = below ? height - top - periods.offsetTop : 0;
+    }
     computeHome();
     if (!framed || following) {
       // Start on the overview the reset button returns to, and stay on it
@@ -1634,15 +1652,18 @@ function boot(
       for (const s of highlight.similar) linked.add(s.id);
     }
 
-    // Similarity links, drawn only for whatever is currently in focus. This
-    // is the "why is this here" answer made visible (REQ-9/REQ-13) without
-    // turning the whole map into a hairball.
+    // At rest, each artist's closest ties inside its own group: enough to see
+    // what holds the group together, without turning the map into a hairball.
+    drawRestingLinks(highlight ? 0.35 : 1);
+
+    // Every link of whatever is currently in focus. This is the "why is this
+    // here" answer made visible (REQ-9/REQ-13).
     if (highlight) {
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.5;
       for (const s of highlight.similar) {
         const other = byId.get(s.id);
         if (!other || other.r <= 0 || (other.alpha ?? 1) <= 0.12) continue;
-        ctx.strokeStyle = `rgba(236, 233, 225, ${0.1 + s.score * 0.32})`;
+        ctx.strokeStyle = `rgba(236, 233, 225, ${0.22 + s.score * 0.5})`;
         ctx.beginPath();
         ctx.moveTo(toScreenX(highlight.x), toScreenY(highlight.y));
         ctx.lineTo(toScreenX(other.x), toScreenY(other.y));
@@ -1704,24 +1725,20 @@ function boot(
         ctx.save();
         ctx.clip();
         ctx.drawImage(img, sx - r, sy - r, r * 2, r * 2);
-        // A wash of the group colour keeps 300 different covers reading as
-        // one map rather than a contact sheet.
-        ctx.globalAlpha = alpha * 0.42;
-        ctx.fillStyle = color;
-        ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
         ctx.restore();
-        ctx.globalAlpha = alpha;
       } else {
         ctx.fillStyle = color;
-        ctx.globalAlpha = alpha * 0.5;
         ctx.fill();
-        ctx.globalAlpha = alpha;
       }
 
+      // The cover is left as it is, and the ring says which group it is in:
+      // that is what keeps 300 different covers reading as one map.
       const emphasised = a === selected || a === hovered || a === focused;
-      ctx.lineWidth = emphasised ? 2.5 : 1.25;
-      ctx.strokeStyle = emphasised ? "#ece9e1" : color;
-      ctx.stroke();
+      if (emphasised || (img && r >= ART_AT)) {
+        ctx.lineWidth = emphasised ? 3 : clamp(r * 0.11, 1.75, 4);
+        ctx.strokeStyle = emphasised ? "#ece9e1" : color;
+        ctx.stroke();
+      }
 
       if (a === focused && a !== selected) {
         ctx.beginPath();
@@ -1752,9 +1769,16 @@ function boot(
 
     ctx.textAlign = "center";
     ctx.textBaseline = "top";
-    const boxes = labels.map((label): LabelBox & { label: Label; text: string; font: string } => {
-      const size = clamp(label.r * 0.34, 11, 15);
-      const font = `${label.emphasised ? 500 : 400} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+    interface Written extends LabelBox {
+      label: Pick<Label, "alpha" | "emphasised">;
+      text: string;
+      font: string;
+      /** The group this is the name of, when it isn't an artist's. */
+      group?: Cluster;
+    }
+    const boxes = labels.map((label): Written => {
+      const size = clamp(label.r * 0.34, 12, 16);
+      const font = `${label.emphasised ? 600 : 500} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
       const text = label.emphasised && width > 800 ? label.name : shorten(label.name);
       const wide = textWidth(text, font);
       return {
@@ -1770,16 +1794,107 @@ function boot(
         always: label.emphasised,
       };
     });
-    for (const { label, text, font, x, y } of fitLabels(boxes)) {
+    boxes.push(...groupNames(Boolean(highlight || matches)));
+    const written = fitLabels(boxes);
+    // Pressed like the bubbles are, unless they are stepping aside.
+    plates = written.flatMap(({ group, label, x, y, width, height }) =>
+      group && label.alpha > 0.5 ? [{ group, x, y, width, height }] : []);
+    for (const { label, text, font, x, y, width: wide, height: tall, group } of written) {
       // A fading artist's name fades with it rather than hanging over an
       // empty patch of map.
       ctx.globalAlpha = label.alpha;
       ctx.font = font;
-      ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(20, 20, 19, 0.85)";
+      if (group) {
+        // On a plate, because the bubbles under it have the same colour.
+        ctx.beginPath();
+        ctx.roundRect(x - wide / 2, y, wide, tall, tall / 2);
+        ctx.fillStyle = "rgba(20, 20, 19, 0.9)";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = group.color;
+        ctx.stroke();
+        ctx.fillStyle = group.color;
+        ctx.fillText(text, x, y + PLATE);
+        continue;
+      }
+      ctx.lineWidth = 3.5;
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "rgba(20, 20, 19, 0.9)";
       ctx.strokeText(text, x, y);
-      ctx.fillStyle = label.emphasised ? "#ece9e1" : "rgba(236, 233, 225, 0.72)";
+      ctx.fillStyle = "#ece9e1";
       ctx.fillText(text, x, y);
+    }
+    ctx.globalAlpha = 1;
+
+    /** The groups' names, written across the map like those of countries. */
+    function groupNames(aside: boolean): Written[] {
+      // A focused region has its name on the panel beside it.
+      if (focusCluster) return [];
+      const zoomed = view.scale / home.scale;
+      const alpha = clamp((GROUP_NAMES_UNTIL - zoomed) / 0.6, 0, 1) * (aside ? 0.35 : 1);
+      if (alpha <= 0.02) return [];
+      const size = clamp(Math.min(width, height) * 0.024, 15, 19);
+      const font = `600 ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+      return clusters.flatMap((c): Written[] => {
+        // Weighted by size, so that the name sits where the group is thickest
+        // and follows the listening in the timeline.
+        let x = 0, y = 0, weight = 0;
+        for (const a of artists) {
+          if (a.cluster !== c.id || a.r <= 0) continue;
+          const w = a.r * a.r * (a.alpha ?? 1);
+          x += a.x * w;
+          y += a.y * w;
+          weight += w;
+        }
+        if (!weight) return [];
+        const sx = toScreenX(x / weight);
+        const tall = size * 1.05 + PLATE * 2;
+        const sy = toScreenY(y / weight) - tall / 2;
+        const wide = textWidth(c.label, font) + size * 1.3;
+        if (sx < 0 || sx > width) return [];
+        const at = insideX(sx, wide, width);
+        return [{
+          label: { alpha, emphasised: false },
+          text: c.label,
+          font,
+          group: c,
+          x: at,
+          y: sy,
+          width: wide,
+          height: tall,
+          elsewhere: [-1.2, 1.2, -2.4, 2.4].map((n) => ({ x: at, y: sy + n * tall })),
+          // Ahead of every artist's; the bigger group first.
+          priority: 1e6 + c.size,
+        }];
+      });
+    }
+  }
+
+  function drawRestingLinks(strength: number) {
+    ctx.lineWidth = 1.25;
+    for (const a of artists) {
+      if (a.cluster < 0 || a.r <= 0) continue;
+      let left = RESTING_LINKS;
+      for (const s of a.similar) {
+        const other = byId.get(s.id);
+        if (!other || other.cluster !== a.cluster) continue;
+        if (left-- <= 0) break;
+        // Each tie once, although both ends may count it among their closest.
+        const mutual = other.similar
+          .filter((o) => byId.get(o.id)?.cluster === a.cluster)
+          .slice(0, RESTING_LINKS)
+          .some((o) => o.id === a.id);
+        if (other.r <= 0 || (mutual && other.id < a.id)) continue;
+        let alpha = 0.42 * strength * Math.min(a.alpha ?? 1, other.alpha ?? 1);
+        if (focusCluster && a.cluster !== focusCluster.id) alpha *= DIMMED;
+        if (matches) alpha *= 0.3;
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = colorOf(a);
+        ctx.beginPath();
+        ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
+        ctx.lineTo(toScreenX(other.x), toScreenY(other.y));
+        ctx.stroke();
+      }
     }
     ctx.globalAlpha = 1;
   }
@@ -1894,6 +2009,15 @@ function boot(
       }
     }
     return best;
+  }
+
+  /** Where the groups' names were last written. */
+  let plates: { group: Cluster; x: number; y: number; width: number; height: number }[] = [];
+
+  /** The group whose name is here: the same door as its entry in the legend. */
+  function hitGroup(sx: number, sy: number): Cluster | null {
+    return plates.find((p) =>
+      Math.abs(sx - p.x) <= p.width / 2 && sy >= p.y - 4 && sy <= p.y + p.height + 4)?.group ?? null;
   }
 
   function hit(sx: number, sy: number): Artist | null {
@@ -2055,7 +2179,13 @@ function boot(
     if (e.pointerType === "mouse") {
       const node = hitFrontier(p.x, p.y);
       if (node) setFrontierHover(node, e.clientX, e.clientY);
-      else setHover(hit(p.x, p.y), e.clientX, e.clientY);
+      else if (hitGroup(p.x, p.y)) {
+        setHover(null);
+        canvas.style.cursor = "pointer";
+      } else {
+        setHover(hit(p.x, p.y), e.clientX, e.clientY);
+        if (!hovered) canvas.style.cursor = "grab";
+      }
     }
   }, { signal });
 
@@ -2080,6 +2210,12 @@ function boot(
       if (node) {
         // §21 — touch reaches everything a pointer does.
         selectFrontier(node);
+        return;
+      }
+      const group = hitGroup(p.x, p.y);
+      if (group) {
+        setHover(null);
+        enterCluster(group);
         return;
       }
       const target = hit(p.x, p.y);
@@ -2759,10 +2895,6 @@ function boot(
 
     if (legendWired) return;
     legendWired = true;
-    if (window.matchMedia("(min-width: 60rem)").matches) {
-      legendToggle.setAttribute("aria-expanded", "true");
-      legendBody.hidden = false;
-    }
     legendToggle.addEventListener("click", () => {
       setLegendOpen(legendToggle.getAttribute("aria-expanded") !== "true");
     }, { signal });
@@ -2871,7 +3003,7 @@ function boot(
 
   /** Fit a region into the part of the stage its panel leaves free. */
   function frameRegion(region: { centre: Point; radius: number }) {
-    const free = { left: 0, top: topInset, right: width, bottom: height };
+    const free = { left: 0, top: topInset, right: width, bottom: height - bottomInset };
     if (isNarrow()) free.bottom = height * 0.5;
     else free.left = clusterPanel.offsetLeft + clusterPanel.offsetWidth;
     const w = Math.max(free.right - free.left, 80);

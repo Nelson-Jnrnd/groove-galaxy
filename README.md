@@ -269,7 +269,8 @@ by anyway. Stated verbatim under the map, and again in the method note
 hand*. Each group's name is whichever MusicBrainz genre (or country) is most distinctive to its
 members — common inside the group and comparatively rare outside it, so the
 groups don't all come out called "electronic". A group whose members share no
-tags at all is named after its most-played artist. The legend says plainly
+tags at all is named after its most-played artist. The names are written across
+the map, and give way once you zoom in to the artists. The legend says plainly
 that this describes what landed there rather than what anything was sorted
 by.
 
@@ -306,7 +307,7 @@ map (`docs/exploration-spec.md`).
 
 Two ways in, answering two different questions:
 
-- **A region.** Picking a group in the legend frames that part of the map and
+- **A region.** Picking a group, by its name on the map or in the legend, frames that part of the map and
   dims the rest — the same coordinates, zoomed into, never a second layout.
   Every member's similarity list is then folded together and everything
   already on the map is removed from it, leaving the artists the region
@@ -363,7 +364,7 @@ same detail panel a click would, and focus moves into the panel and back out
 again on close. The list sits *after* the search box and controls in the tab
 order, since searching by name is the faster route through three hundred
 artists. Colour is never the only carrier of meaning — every group's name is
-written out in the legend and in each artist's panel.
+written out on the map, in the legend and in each artist's panel.
 
 The period buttons and the timeline controls are ordinary buttons with a real
 pressed state; arrow keys move along the period row the way a segmented

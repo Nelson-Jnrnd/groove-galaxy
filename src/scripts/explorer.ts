@@ -782,7 +782,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, wedgeOuter, fillStart, fillEnd);
       ctx.closePath();
-      ctx.fillStyle = `hsla(${hue}, 50%, 60%, ${(active ? 0.12 : 0.055) * w.alpha})`;
+      ctx.fillStyle = `hsla(${hue}, 50%, 60%, ${(active ? 0.24 : 0.13) * w.alpha})`;
       ctx.fill();
 
       // Never wider than the wedge itself, with a floor so a razor-thin
@@ -886,7 +886,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.lineWidth = 3;
       ctx.strokeStyle = "rgba(20, 20, 19, 0.85)";
       ctx.strokeText(label.text, label.x, label.y);
-      ctx.fillStyle = label.always ? "#ece9e1" : "rgba(236, 233, 225, 0.75)";
+      ctx.fillStyle = label.always ? "#ece9e1" : "rgba(236, 233, 225, 0.92)";
       ctx.fillText(label.text, label.x, label.y);
     }
     ctx.globalAlpha = 1;
@@ -957,7 +957,10 @@ export function startExplorer(host: ExplorerHost): Explorer {
     // listener has already played, green — a border and a small top-right
     // badge, never colour alone — for anything new.
     const known = p.node.status === "galaxy";
-    const colour = discovery ? PLAIN : known ? UNCLUSTERED : GREEN;
+    // With nobody's listening behind it, the colour is that of the slice.
+    const colour = !discovery
+      ? known ? UNCLUSTERED : GREEN
+      : isAnchor || !p.node.tag ? PLAIN : `hsl(${tagHue(p.node.tag)}, 72%, 64%)`;
 
     ctx.globalAlpha = alpha;
     if (isAnchor && currentGenre) {
@@ -991,13 +994,13 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.restore();
       ctx.globalAlpha = alpha;
     } else {
-      ctx.fillStyle = known ? colour : discovery ? "#3f3e3a" : "rgba(236, 233, 225, 0.08)";
+      ctx.fillStyle = known || (discovery && !isAnchor) ? colour : discovery ? "#3f3e3a" : "rgba(236, 233, 225, 0.08)";
       ctx.globalAlpha = alpha * (known ? 0.5 : 1);
       ctx.fill();
       ctx.globalAlpha = alpha;
     }
 
-    ctx.lineWidth = emphasised ? 2.4 : 1.4;
+    ctx.lineWidth = emphasised ? 2.6 : discovery ? 2.2 : 1.4;
     ctx.strokeStyle = emphasised ? "#ece9e1" : colour;
     ctx.stroke();
 

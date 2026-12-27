@@ -86,10 +86,10 @@ const MIN_LABEL_SHARE = 0.4;
  */
 const MIN_QUALIFIED_SHARE = 0.2;
 
-/** Muted, tuned for the off-black ground, assigned by group size (OQ-8). */
+/** Clear on the off-black ground, neighbours far apart, assigned by group size (OQ-8). */
 export const PALETTE = [
-  "#e3b23c", "#5fa877", "#6f9fd8", "#c98a9b", "#9b8bd0", "#d98b5f",
-  "#6fb3a8", "#b6a98c", "#8fae62", "#cf7f7f", "#7f9ec9", "#c0a5d3",
+  "#f2b632", "#3dbd84", "#529cf2", "#f27c9c", "#a486f2", "#f58148",
+  "#38c4c6", "#d8c59a", "#a0cc4c", "#e8605c", "#86b6e8", "#d49be6",
 ];
 
 /**
