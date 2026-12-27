@@ -384,13 +384,16 @@ export function suggestPlaces(
   );
   const rankOf = (name: string) => {
     const at = fold(name).indexOf(query);
-    return at < 0 ? 3 : fold(name) === query ? 0 : at === 0 ? 1 : 2;
+    if (at < 0) return 4;
+    if (fold(name) === query) return 0;
+    const whole = ` ${fold(name)} `.includes(` ${query} `);
+    return whole ? 1 : at === 0 ? 2 : 3;
   };
   const rank = ({ name, latin }: GenreArtist) =>
-    Math.min(rankOf(name), latin ? rankOf(latin) : 3);
+    Math.min(rankOf(name), latin ? rankOf(latin) : 4);
   const artists = allArtists(file)
     .map((a) => ({ name: a.name, id: a.id, rank: rank(a) }))
-    .filter((a) => a.rank < 3)
+    .filter((a) => a.rank < 4)
     .sort((a, b) => a.rank - b.rank)
     .slice(0, 6);
   if (!genres.length && !artists.length) {
@@ -400,9 +403,11 @@ export function suggestPlaces(
     }));
   }
   const rows = artists.map((a) => artistRow(a, go, query));
-  // Somebody who typed a whole name wants that, unless it is a genre's too.
-  const exact = artists[0]?.rank === 0 && !meant;
-  return exact ? [rows[0], ...genres, ...rows.slice(1)] : [...genres, ...rows];
+  // Somebody who typed a whole name wants that, also if it is only the last
+  // one ("bach"), unless a genre has the same word in it ("bachata" hasn't).
+  const named = genres.some((g) => rankOf(g.name) < 2);
+  const first = meant ? 0 : artists.filter((a) => a.rank === 0 || (a.rank === 1 && !named)).length;
+  return [...rows.slice(0, first), ...genres, ...rows.slice(first)];
 }
 
 /* ─── the host ───────────────────────────────────────────────────────── */
@@ -468,6 +473,8 @@ export interface Explorer {
   travelTo(place: Place, route?: Place[]): void;
   /** It is on its way out, and only has to look the same until then. */
   retire(): void;
+  /** The listening history it draws on is another one now, or gone. */
+  refresh(): void;
   destroy(): void;
 }
 
@@ -854,15 +861,18 @@ export function startExplorer(host: ExplorerHost): Explorer {
     // Styles are written first and stay where they are, so an artist's name
     // gives way to them.
     const taken = labels.filter((l) => l.alpha >= 0.02).flatMap((l) => arcBoxes(l, cx, cy, labelRadius));
-    let written = fitLabels([...taken, ...names]);
-    if (discovery) {
+    // In a tight wheel, a name on somebody else's face reads as theirs.
+    const roomy = 2 * wedgeOuter > 340;
+    let written: Name[];
+    if (!discovery) written = fitLabels([...taken, ...names]);
+    else {
       // Preferably not over somebody's face either, but better there than
       // nowhere.
       const clear = fitLabels([...taken, ...placed.map((p) => discBox(at(p), p.r)), ...names]);
       written = fitLabels([
         ...taken,
-        ...clear.filter((l) => l.text).map((l) => ({ ...l, otherY: undefined, priority: 2 })),
-        ...names.filter((n) => !clear.includes(n)),
+        ...clear.filter((l) => l.text).map((l) => ({ ...l, elsewhere: undefined, priority: 2 })),
+        ...(roomy ? names.filter((n) => !clear.includes(n)) : []),
       ]);
     }
     written = written.filter((l) => l.text);
@@ -1040,8 +1050,15 @@ export function startExplorer(host: ExplorerHost): Explorer {
       y: sy + r + 6,
       width: wide,
       height: size * 1.2,
-      // Above the node instead, where the name below it wouldn't fit.
-      otherY: isAnchor ? undefined : sy - r - 6 - size * 1.2,
+      // Above the node instead, or beside it, where there is no room below.
+      elsewhere: isAnchor ? undefined : [
+        { x: insideX(sx, wide, width), y: sy - r - 6 - size * 1.2 },
+        ...(discovery
+          ? [1, -1]
+              .map((side) => ({ x: sx + side * (r + 6 + wide / 2), y: sy - size * 0.6 }))
+              .filter(({ x }) => x === insideX(x, wide, width))
+          : []),
+      ],
       // Where names compete for room, the closest match keeps its own.
       priority: p.node.match ?? 0,
       always: emphasised,
@@ -1398,7 +1415,8 @@ export function startExplorer(host: ExplorerHost): Explorer {
     let found: System;
     let styles: string[] = [];
     const previous = previousAnchor(next);
-    const limit = isNarrow() ? FEWER_ARTISTS : undefined;
+    const small = isNarrow() || window.matchMedia("(max-height: 30rem)").matches;
+    const limit = small ? FEWER_ARTISTS : undefined;
     try {
       if (genre) {
         const members = await membersOf(genre, genres, moreUrl);
@@ -1408,7 +1426,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
           genre.name,
           members.map((m) => ({ ...m, styles: genresAmong(m.tags, genre.name) })),
           next.explored,
-          { keep: previous?.kind === "artist" ? previous.name : null, limit },
+          { keep: previous?.kind === "artist" ? previous : null, limit },
         );
       } else {
         const { id } = place;
@@ -1423,6 +1441,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
           galaxy,
           explored: next.explored,
           previous: previous?.kind === "artist" ? previous.name : null,
+          previousId: previous?.id,
           reserve: 0,
           limit,
         });
@@ -2533,6 +2552,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       window.clearTimeout(slowTimer);
       life.abort();
     },
+    refresh: renderPanel,
     destroy() {
       dead = true;
       window.clearTimeout(slowTimer);

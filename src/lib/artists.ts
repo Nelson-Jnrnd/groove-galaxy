@@ -12,7 +12,7 @@
  */
 import * as cache from "./cache.ts";
 import { rankGenreArtists, type GenreArtist, type TaggedArtist } from "./genres.ts";
-import { norm, rememberLatin } from "./names.ts";
+import { latinOf, needsLatin, norm, rememberLatin } from "./names.ts";
 import { shelved, type ShelvedNeighbour } from "./shelf.ts";
 
 const LABS = "https://labs.api.listenbrainz.org";
@@ -699,12 +699,18 @@ interface Match {
 async function searchByName(text: string): Promise<Match[]> {
   const words = escapeQuery(text.trim());
   // The last word may still be half typed.
-  const query = `artist:"${words}"^4 OR artist:(${words.replace(/\s+/g, " AND ")}*)`;
+  // By any name they go by: Joe Hisaishi is filed as 久石譲.
+  const query = `artist:"${words}"^4 OR alias:"${words}"^4 OR artist:(${words.replace(/\s+/g, " AND ")}*)`;
   const answer = (await callMusicBrainz(
     `/artist?query=${encodeURIComponent(query)}&fmt=json&limit=100`,
     URGENT_TRIES,
   )) as Json | null;
-  const found = rows(answer?.artists)
+  const artists = rows(answer?.artists);
+  for (const a of artists) {
+    const name = textOf(a.name);
+    if (needsLatin(name)) rememberLatin(name, latinOf(a));
+  }
+  const found = artists
     .map((a) => ({ id: textOf(a.id), name: textOf(a.name) }))
     .filter((a) => a.id && a.name && !NOBODY.has(a.id));
   // MusicBrainz ranks by spelling only, which puts five unknown namesakes

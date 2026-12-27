@@ -235,6 +235,8 @@ export interface SystemInput {
   explored?: Set<string>;
   /** Where the visitor arrived from, kept whatever its match (EXP-REQ-14). */
   previous?: string | null;
+  /** Exactly who that was, where that is known. */
+  previousId?: string;
   limit?: number;
   /** How many outside artists to hold slots for, when they exist. */
   reserve?: number;
@@ -270,6 +272,7 @@ export function buildSystem(input: SystemInput): System {
     galaxy,
     explored = new Set<string>(),
     previous = null,
+    previousId,
     limit = SYSTEM_LIMIT,
     reserve = SYSTEM_FRONTIER_RESERVE,
   } = input;
@@ -324,10 +327,18 @@ export function buildSystem(input: SystemInput): System {
     const prevKey = norm(previous);
     if (prevKey && prevKey !== anchorKey) {
       const at = chosen.findIndex((n) => norm(n.name) === prevKey);
-      if (at === -1) {
-        const known = ranked.find((n) => norm(n.name) === prevKey);
-        const node = known || describe(previous, galaxy, explored, undefined);
-        if (chosen.length >= limit) chosen.pop();
+      const back = at >= 0 ? chosen[at] : ranked.find((n) => norm(n.name) === prevKey);
+      const same = !previousId || !back?.id || back.id === previousId;
+      if (at === -1 || !same) {
+        // Never a namesake: the way back leads to whom they came from.
+        const node = back && same
+          ? back
+          : {
+              ...describe(previous, galaxy, explored, undefined),
+              ...(previousId && { id: previousId }),
+            };
+        if (at >= 0) chosen.splice(at, 1);
+        else if (chosen.length >= limit) chosen.pop();
         chosen.push(node);
       }
     }
@@ -374,14 +385,18 @@ export function buildGenreSystem(
   genre: string,
   members: GenreMember[],
   explored = new Set<string>(),
-  { keep = null as string | null, limit = SYSTEM_LIMIT } = {},
+  { keep = null as Pick<TrailEntry, "name" | "id"> | null, limit = SYSTEM_LIMIT } = {},
 ): System {
   const chosen = members.slice(0, Math.ceil(limit * HEADLINERS));
   const rest = members
     .slice(chosen.length)
     .sort((a, b) => b.match - a.match || a.listeners - b.listeners || a.name.localeCompare(b.name));
   chosen.push(...rest.splice(0, limit - chosen.length));
-  const from = keep && rest.find((m) => norm(m.name) === norm(keep));
+  const from =
+    keep &&
+    rest.find((m) =>
+      keep.id && m.id ? m.id === keep.id : norm(m.name) === norm(keep.name),
+    );
   if (from) chosen[chosen.length - 1] = from;
 
   chosen.sort((a, b) => b.match - a.match || b.listeners - a.listeners || a.name.localeCompare(b.name));

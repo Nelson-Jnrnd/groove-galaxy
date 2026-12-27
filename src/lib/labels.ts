@@ -16,8 +16,8 @@ export interface LabelBox {
   y: number;
   width: number;
   height: number;
-  /** Another top to try when there is no room at the first. */
-  otherY?: number;
+  /** Other spots to try, best first, when there is no room at the first. */
+  elsewhere?: { x: number; y: number }[];
   /** Higher is placed first. Ties keep the order they came in. */
   priority: number;
   /** Drawn whatever it lands on: the name of what is being looked at. */
@@ -38,15 +38,16 @@ export function fitLabels<T extends LabelBox>(labels: T[], gap = 3): T[] {
   const placed: T[] = [];
   const kept = new Set<number>();
   for (const { label, i } of order) {
-    const clearAt = (y: number) =>
+    const clearAt = ({ x, y }: { x: number; y: number }) =>
       placed.every(
         (p) =>
-          Math.abs(p.x - label.x) >= (p.width + label.width) / 2 + gap ||
+          Math.abs(p.x - x) >= (p.width + label.width) / 2 + gap ||
           y >= p.y + p.height + gap ||
           p.y >= y + label.height + gap,
       );
-    if (!clearAt(label.y)) {
-      if (label.otherY !== undefined && clearAt(label.otherY)) label.y = label.otherY;
+    if (!clearAt(label)) {
+      const free = label.elsewhere?.find(clearAt);
+      if (free) Object.assign(label, free);
       else if (!label.always) continue;
     }
     placed.push(label);

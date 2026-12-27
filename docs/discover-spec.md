@@ -59,8 +59,8 @@ for it (`scripts/ask.ts`), so all three sets of files have to be made together.
 - A hop that fails leaves the visitor where they were, with "Try again".
 - If the first place of all fails, choosing another one takes its place, so
   Back never leads into it.
-- A search that finds nothing offers names spelled much like it, to choose by
-  hand. Enter never picks one of those.
+- A search that finds nothing offers names spelled much like it, and Enter
+  takes the first of them.
 - Names in another script are shown in Latin letters where MusicBrainz has
   them, with the original in the panel.
 

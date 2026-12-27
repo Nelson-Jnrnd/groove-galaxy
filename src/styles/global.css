@@ -165,7 +165,8 @@ p { margin: 0; }
 .app {
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 3.25rem);
+  /* The rest is the header, with its line. */
+  height: calc(100dvh - 3.25rem - 1px);
   min-height: 24rem;
 }
 
@@ -1478,6 +1479,8 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .app:has(.stage[data-view]) .caption__scope { color: var(--text-dim); }
 
 .app:has(.stage[data-view]) { --text-faint: #8f8c83; }
+/* Its own way in would hold it in place while everything else fades. */
+.stage[data-view] .detail--explore { animation: none; }
 .detail:focus-visible { outline: 2px solid var(--green); outline-offset: -2px; }
 #caption-asof:empty { display: none; }
 .detail__original { margin: -0.15rem 0 0.4rem; font-size: 0.86rem; color: var(--text-dim); }
@@ -1605,6 +1608,8 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .listen:hover { color: var(--gold); border-color: var(--gold-soft); text-decoration: none; }
 .listen--more { margin-left: auto; color: var(--text-dim); }
 .near__badge--visited { color: var(--gold); }
+.route li { display: flex; align-items: center; }
+.route__here { padding: 0.2rem 0; }
 .route { margin: 0.5rem 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; font-size: 0.85rem; }
 .route li:not(:last-child)::after { content: "→"; margin-left: 0.4rem; color: var(--text-faint); }
 .route__stop {
@@ -1624,10 +1629,11 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
   .start__h { font-size: 1.25rem; }
 }
 @media (max-width: 44rem) {
+  .start { display: flex; flex-direction: column; }
   .start__exit { min-height: 2.75rem; }
-  .start__ask { top: 4.35rem; transform: translateX(-50%); }
+  .start__ask { position: relative; left: auto; top: auto; transform: none; flex: none; margin: 4.35rem auto 0; }
   .start__h { font-size: 1.22rem; margin-bottom: 0.65rem; }
-  .sky { top: 13.1rem; }
+  .sky { position: relative; inset: auto; flex: 1 1 auto; min-height: 20rem; }
   .star { font-size: 0.9rem; }
 
   /* In a System the picture needs the room more than its caption does. */
@@ -1660,19 +1666,24 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 }
 /* Too little height for a sky: the page scrolls rather than squeezing it. */
 @media (max-width: 44rem) {
-  .app:has(.stage[data-view="start"]) { height: auto; min-height: calc(100dvh - 3.25rem); }
-  .stage[data-view="start"] { min-height: 34rem; touch-action: auto; }
+  .app:has(.stage[data-view="start"]) { height: auto; min-height: calc(100dvh - 3.25rem - 1px); }
+  .stage[data-view="start"] { display: grid; min-height: 34rem; touch-action: auto; }
+  .stage[data-view="start"] .start:not([hidden]) { position: relative; }
+  .start[hidden] { display: none; }
+  .app:has(.stage[data-view="place"]) { height: auto; min-height: calc(100dvh - 3.25rem - 1px); }
+  .stage[data-view="place"] { min-height: 32rem; }
+}
+@media (max-height: 30rem) {
+  .app:has(.stage[data-view="place"]) .caption { display: none; }
 }
 @media (max-height: 38rem) and (min-width: 44.01rem) {
-  .app:has(.stage[data-view="start"]) { height: auto; min-height: calc(100dvh - 3.25rem); }
+  .app:has(.stage[data-view="start"]) { height: auto; min-height: calc(100dvh - 3.25rem - 1px); }
   .stage[data-view="start"] { min-height: 21rem; touch-action: auto; }
 }
-/* A phone on its side: the question on the left, the sky on the right. The
-   same condition as isSmall() in scripts/start.ts, less upright phones. */
-@media (min-width: 44.01rem) and (max-height: 38rem), (min-width: 44.01rem) and (max-width: 56rem) and (max-height: 44rem) {
-  .start__ask { left: var(--pad); transform: translateY(-50%); width: 38%; }
-  .sky { left: 42%; }
-}
+/* Too low or too crowded for the whole sky: the question on the left, and the
+   families on the right. */
+.is-beside .start__ask { left: var(--pad); transform: translateY(-50%); width: 38%; }
+.is-beside .sky { left: 42%; }
 @media (pointer: coarse) {
   .listen { padding: 0.75rem 0.9rem; }
   .route__stop { padding: 0.8rem 0; }
@@ -1680,5 +1691,7 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
   .stage[data-view] .near,
   .stage[data-view] .tag-toggle,
   .stage[data-view] .trail__step--home { min-height: 2.75rem; }
-  .stage[data-view] .finder__input { font-size: 1rem; }
+  .stage[data-view] .listen,
+  .app:has(.stage[data-view]) .caption__link { min-height: 2.75rem; }
+  .stage[data-view] .finder__input { min-height: 2.75rem; font-size: 1rem; }
 }

@@ -632,7 +632,7 @@ test("around a genre, nobody shares a distance and the truest is closest", () =>
 
 test("the artist somebody came from stays in sight, and shows as visited", () => {
   const { neighbours } = buildGenreSystem("trip hop", members(30), new Set(["artist 12"]), {
-    keep: "artist 12",
+    keep: { name: "artist 12" },
   });
   assert.equal(neighbours.length, 16);
   assert.equal(neighbours.find((n) => n.name === "Artist 12")?.status, "explored");
@@ -658,4 +658,20 @@ test("a style that nearly everybody shares doesn't sort anybody", () => {
   const nodes = [node("jazz", "hard bop"), node("jazz", "modal jazz"), node("jazz"), node("soul", "jazz")];
   sortByStyle(nodes);
   assert.deepEqual(nodes.map((n) => n.tag), ["hard bop", "modal jazz", "jazz", "soul"]);
+});
+
+test("the way back is to whom they came from, and never to a namesake", () => {
+  const input = {
+    anchor: "Coldplay",
+    galaxy: new Map(),
+    previous: "John Williams",
+    previousId: "guitarist",
+    reserve: 0,
+  };
+  const others = [{ name: "U2", match: 1, id: "u2" }];
+  const idIn = (similar: SimilarArtist[]) =>
+    buildSystem({ ...input, similar }).neighbours.filter((n) => n.name === "John Williams").map((n) => n.id);
+  assert.deepEqual(idIn(others), ["guitarist"]);
+  assert.deepEqual(idIn([...others, { name: "John Williams", match: 0.5, id: "composer" }]), ["guitarist"]);
+  assert.deepEqual(idIn([...others, { name: "John Williams", match: 0.5, id: "guitarist" }]), ["guitarist"]);
 });

@@ -312,6 +312,7 @@ export async function start(): Promise<void> {
         wanted = showing = { ...wanted, library: "example" };
         history.replaceState(history.state, "", address(wanted));
         syncControls(wanted);
+        explorer?.refresh();
         return;
       }
       // Whatever was still being looked up for it stops at the name.
@@ -2623,8 +2624,8 @@ function boot(
     input: search,
     list: $<HTMLUListElement>("results"),
     signal,
-    local: (query) =>
-      artists
+    local: (query) => {
+      const found = artists
         .filter((a) => fold(a.name).includes(query))
         .sort((a, b) => {
           const ax = fold(a.name).startsWith(query) ? 0 : 1;
@@ -2640,9 +2641,10 @@ function boot(
             selected = null;
             select(a, { fly: true, takeFocus: byKeyboard, returnTo: search });
           },
-        }))
-        .slice(0, 7)
-        .concat(options.genreRows?.(query) ?? []),
+        }));
+      // High enough to be seen, and still after the first of the artists.
+      return [...found.slice(0, 7), ...(options.genreRows?.(query) ?? []), ...found.slice(7)];
+    },
     remote: options.onExplore
       ? async (text) =>
           // Most answers tend to be on the map already, so ask for spares.

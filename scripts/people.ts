@@ -4,6 +4,7 @@
  * Latin letters.
  */
 import { stylesIn } from "../src/lib/artists.ts";
+import { latinOf, needsLatin } from "../src/lib/names.ts";
 import { ask } from "./ask.ts";
 
 type Json = Record<string, any>;
@@ -94,22 +95,6 @@ export function stylesOf(id: string): string[] {
 }
 
 /* ─── names in Latin letters ─────────────────────────────────────────── */
-
-const isLatin = (name: string) => /\p{Script=Latin}/u.test(name);
-/** "Чайковский", but not "!!!" or "1995". */
-export const needsLatin = (name: string) => /\p{L}/u.test(name) && !isLatin(name);
-
-/**
- * MusicBrainz files artists under a name to sort by, which is in Latin
- * letters whatever the name is in: "Yamashita, Tatsuro".
- */
-function latinOf(artist: Json): string {
-  const sort = String(artist["sort-name"] ?? "");
-  if (!isLatin(sort)) return "";
-  const [last, first, ...more] = sort.split(", ");
-  // A band is filed as it is written, and several people are left alone.
-  return first && !more.length && artist.type !== "Group" ? `${first} ${last}` : sort;
-}
 
 /** Latin renderings by artist id, for those of these names that need one. */
 export async function latinNames(names: Map<string, string>): Promise<Map<string, string>> {

@@ -16,7 +16,7 @@ export interface Suggestion {
   kind?: "genre";
   /** This is what was typed, though it is spelled another way ("rnb"). */
   meant?: boolean;
-  /** Close to what was typed, but not it: only for choosing by hand. */
+  /** Close to what was typed, but not it: the last resort. */
   guess?: boolean;
   /** `byKeyboard` tells whether to move the focus to what this opens. */
   run: (byKeyboard: boolean) => void;
@@ -189,7 +189,7 @@ export function wireFinder(options: FinderOptions): Finder {
     const sure = local.some((i) => !i.guess);
     render(
       local,
-      more || (sure ? "" : ask ? "Looking further…" : local.length ? GUESSES : options.empty),
+      more || (sure ? "" : local.length ? GUESSES : ask ? "Looking further…" : options.empty),
     );
     if (!ask) return;
 
@@ -248,12 +248,12 @@ export function wireFinder(options: FinderOptions): Finder {
       const target = shown[Math.max(cursor, 0)];
       // Half a match on hand is no reason to skip the very artist who was
       // typed and is still being looked for.
-      const vague = cursor < 0 && (!target || target.guess || (options.patient && !isExact(target)));
+      const vague = cursor < 0 && (!target || (options.patient && !target.guess && !isExact(target)));
       if (asking && vague && !eager) {
         eager = true;
         const mine = turn;
         // But only for a moment, when there is something to fall back on.
-        if (target && !target.guess) {
+        if (target) {
           window.setTimeout(() => {
             if (mine === turn && eager && cursor < 0) choose(target, true);
           }, PATIENCE_MS);

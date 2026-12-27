@@ -271,13 +271,15 @@ export function showStart(host: StartHost): Start {
   function drawFamilies() {
     const W = sky.clientWidth;
     const H = sky.clientHeight;
-    const tall = Math.min(118, H / 3 - 4);
+    // Bigger letters need bigger places.
+    const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
+    const tall = Math.min(118 * rem, H / 3 - 4);
     const radius = Math.max(9, Math.min(25, tall * 0.21));
     SKY.forEach((family, f) => {
       const button = star(family.name, family.color, radius, true);
       button.classList.add("star--family");
-      button.style.width = `${Math.min(112, W / 3)}px`;
-      button.style.height = `${tall}px`;
+      button.style.width = `${Math.min(112 * rem, W / 3)}px`;
+      button.style.minHeight = `${tall}px`;
       button.setAttribute("aria-label", `${family.name}, ${family.genres.length} genres`);
       for (let i = 0; i < 4; i++) {
         const angle = 2.75 + i * 1.12 + (f % 3) * 0.16;
@@ -295,7 +297,8 @@ export function showStart(host: StartHost): Start {
         sky.querySelector<HTMLElement>(".sky__up")?.focus({ preventScroll: true });
       });
       const [x, y] = SPOTS[f];
-      put(button, x * W, Math.min(Math.max(y * H, tall / 2 + 4), H - tall / 2 - 2));
+      const half = button.offsetHeight / 2;
+      put(button, x * W, Math.min(Math.max(y * H, half + 4), H - half - 2));
     });
   }
 
@@ -343,13 +346,22 @@ export function showStart(host: StartHost): Start {
     }
   }
 
+  /** The room there was when the sky was last drawn. */
+  let size = "";
+  const skySize = () => `${sky.clientWidth}x${sky.clientHeight}`;
+
   function draw() {
     sky.replaceChildren();
-    if (!isSmall()) {
-      open = null;
-      drawWide();
-    } else if (open === null) drawFamilies();
-    else drawFamily(open);
+    root.classList.remove("is-beside");
+    if (!isSmall() && drawWide()) open = null;
+    else {
+      // Also where the names turned out not to fit, as with large letters.
+      sky.replaceChildren();
+      root.classList.toggle("is-beside", !isNarrow());
+      if (open === null) drawFamilies();
+      else drawFamily(open);
+    }
+    size = skySize();
     const first = sky.querySelector<HTMLElement>(".star");
     if (first) reach(first);
     dim(input.value.trim() ? fold(input.value.trim()) : null);
@@ -433,13 +445,9 @@ export function showStart(host: StartHost): Start {
     }
   }, { signal });
 
-  let size = "";
   const observer = new ResizeObserver(() => {
-    const now = `${sky.clientWidth}x${sky.clientHeight}`;
     // A phone's keyboard opening over the page isn't a new sky.
-    if (now === size || chosen) return;
-    size = now;
-    draw();
+    if (skySize() !== size && !chosen) draw();
   });
   observer.observe(sky);
   // Names are measured to keep them apart, so measure them in their own type.
