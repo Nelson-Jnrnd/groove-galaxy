@@ -32,8 +32,8 @@ questions was resolved to.
 ## Stack
 
 - **[Astro](https://astro.build/)** (static output) + **TypeScript**, plain
-  CSS with design tokens — the same stack and the same visual language as the
-  personal site.
+  CSS with design tokens — the same stack as the personal site, with a look
+  of its own: a printed poster, in flat vivid colours and black.
 - The map itself is a single **canvas 2D** surface (`src/scripts/map.ts`).
   No charting or graph library: at three hundred bubbles the whole frame is a
   few hundred arcs, and drawing it by hand keeps the bundle small
@@ -54,7 +54,8 @@ src/
 │   ├── artists.ts         # ListenBrainz and MusicBrainz: pooled, batched, cached
 │   ├── genres.ts          # genres and their artists, and finding one by name
 │   ├── shelf.ts           # similar artists that ship with the page
-│   ├── sky.ts             # which genres the start screen offers, in which colour
+│   ├── sky.ts             # families of styles: their genres and their colours
+│   ├── look.ts            # the colours and typefaces the map is painted with
 │   ├── names.ts           # when two spellings are the same artist
 │   ├── cache.ts           # IndexedDB store, one lifetime per kind of entry
 │   ├── layout.ts          # MDS seed, force simulation (steppable), clustering
@@ -62,7 +63,7 @@ src/
 │   ├── viewstate.ts       # what the URL means (library · period · year)
 │   ├── history.ts         # play dates → calendar frames
 │   ├── temporal.ts        # temporal universe, per-year state, derived facts
-│   ├── explore.ts         # galaxy vs frontier, systems, trails, placement
+│   ├── explore.ts         # galaxy vs frontier, systems and trails
 │   ├── labels.ts          # which names fit on the canvas without colliding
 │   └── build.ts           # orchestrates a live build, emitting as it goes
 ├── layouts/BaseLayout.astro
@@ -72,11 +73,12 @@ src/
 │   ├── map.ts             # rendering, interaction, and which view is on screen
 │   ├── timeline.ts        # the temporal controller (loaded only on demand)
 │   ├── explorer.ts        # System View: travelling outward (also on demand)
+│   ├── focus.ts           # the page of one artist, in slices of colour
 │   ├── start.ts           # the genres to start exploring from (also on demand)
 │   ├── importer.ts        # the dialog a history comes in and goes out by
 │   ├── finder.ts          # the search box both of them use
 │   └── panel.ts           # rewriting a panel without losing the reader's place
-└── styles/global.css
+└── styles/                # global.css, and focus.css for the page of one artist
 
 scripts/build-example.ts   # makes public/example.json
 scripts/build-genres.ts    # makes public/genres.json and genres-more.json
@@ -269,7 +271,8 @@ by anyway. Stated verbatim under the map, and again in the method note
 hand*. Each group's name is whichever MusicBrainz genre (or country) is most distinctive to its
 members — common inside the group and comparatively rare outside it, so the
 groups don't all come out called "electronic". A group whose members share no
-tags at all is named after its most-played artist. The legend says plainly
+tags at all is named after its most-played artist. The names are written across
+the map, and give way once you zoom in to the artists. The legend says plainly
 that this describes what landed there rather than what anything was sorted
 by.
 
@@ -306,7 +309,7 @@ map (`docs/exploration-spec.md`).
 
 Two ways in, answering two different questions:
 
-- **A region.** Picking a group in the legend frames that part of the map and
+- **A region.** Picking a group, by its name on the map or in the legend, frames that part of the map and
   dims the rest — the same coordinates, zoomed into, never a second layout.
   Every member's similarity list is then folded together and everything
   already on the map is removed from it, leaving the artists the region
@@ -363,7 +366,7 @@ same detail panel a click would, and focus moves into the panel and back out
 again on close. The list sits *after* the search box and controls in the tab
 order, since searching by name is the faster route through three hundred
 artists. Colour is never the only carrier of meaning — every group's name is
-written out in the legend and in each artist's panel.
+written out on the map, in the legend and in each artist's panel.
 
 The period buttons and the timeline controls are ordinary buttons with a real
 pressed state; arrow keys move along the period row the way a segmented

@@ -76,7 +76,7 @@ export const PERIODS: PeriodInfo[] = [
   },
   {
     value: "overall",
-    short: "ALL",
+    short: "All",
     label: "All time",
     phrase: "the whole history",
     suffix: "all time",

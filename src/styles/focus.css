@@ -1,0 +1,104 @@
+/* The page of one artist (scripts/focus.ts): the bar, the slices, and the
+   black foot with where to listen. */
+.app:has(.focus) :is(.caption, .timeline) { display: none; }
+.stage.explore-enter .focus, .stage.explore-leave .focus { opacity: 0; }
+.stage.explore-leave .focus { pointer-events: none; }
+
+/* ---------- the bar ---------- */
+:root .explore { top: 0; left: 0; right: 0; gap: 0; }
+:root .explore__bar { flex-wrap: nowrap; gap: 0; height: 3.1rem; padding: 0; border: 0; background: #000; }
+.explore__bar .explore__btn { flex: 0 0 auto; height: 100%; min-width: 4.2rem; padding: 0 1rem; border: 0; color: #fff; background: #000; font-size: 1rem; font-weight: 700; }
+.explore__bar .explore__btn:hover { text-decoration: underline; }
+.explore__bar .explore__btn:focus-visible { outline-color: #fff; outline-offset: -4px; }
+:root .finder--explore { flex: 1 1 auto; height: 100%; }
+:root .finder--explore .finder__input { height: 100%; border: solid #000; border-width: 3px 0; font-size: 1rem; }
+.finder--explore .finder__results { left: 0; right: 0; top: 100%; width: auto; }
+:root .explore__status { width: auto; max-width: none; padding: 0.6rem 1rem; border: 0; border-radius: 0; background: #000; color: #fff; font-size: 1rem; }
+.explore__status .explore__btn { flex: 0 0 auto; color: #fff; border-color: #fff; }
+
+/* ---------- the page ---------- */
+.focus { position: absolute; inset: 3.1rem 0 0; z-index: 5; overflow: hidden; background: #fff; color: #000; touch-action: pan-y; }
+.focus.is-only { top: 5.9rem; }
+.focus button { appearance: none; -webkit-appearance: none; padding: 0; border: 0; background: none; color: inherit; font-family: inherit; cursor: pointer; }
+.focus :is(button, a):focus-visible { outline: 3px solid #000; outline-offset: 2px; border-radius: 0; box-shadow: 0 0 0 2px #fff; }
+.focus__all {
+  position: absolute;
+  top: 3.1rem;
+  left: 0;
+  right: 0;
+  height: 2.8rem;
+  z-index: 5;
+  border: 0;
+  background: #fff;
+  color: #000;
+  font: 700 1rem/1 var(--sans);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.focus__ground { position: absolute; inset: 0; }
+.focus__ground svg { display: block; }
+
+/* the artist */
+.middle { position: absolute; z-index: 1; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 6px; text-align: center; pointer-events: none; }
+.star-face { position: relative; z-index: 2; flex: 0 0 auto; overflow: hidden; border-radius: 50%; box-shadow: 0 0 0 6px #fff; }
+.focus__name {
+  position: relative;
+  z-index: 3;
+  margin: -0.28em 0 0;
+  padding: 0.1em 0.18em 0.13em;
+  background: #000;
+  color: #fff;
+  font-family: var(--title);
+  font-weight: 900;
+  line-height: 0.86;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+}
+.focus__name:focus { outline: none; }
+
+/* everybody around */
+.who { position: absolute; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 3px; font-weight: 700; line-height: 1.12; text-align: center; white-space: nowrap; }
+.who:hover .face { outline: 3px solid #000; }
+.who:hover .who__name { text-decoration: underline; text-underline-offset: 2px; }
+.face { position: relative; flex: 0 0 auto; display: block; border-radius: 50%; background: #000; }
+:is(.face, .star-face) img { position: relative; display: block; width: 100%; height: 100%; border-radius: 50%; object-fit: cover; }
+.face__letter { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-family: var(--title); font-weight: 900; line-height: 1; }
+.star-face .face__letter { color: #000; }
+.face__new { display: inline-grid; place-items: center; width: 1.15rem; height: 1.15rem; border-radius: 50%; background: #000; color: #fff; font: 800 1rem/1 var(--sans); }
+.face > .face__new { position: absolute; right: -0.3rem; top: -0.3rem; box-shadow: 0 0 0 2px #fff; }
+.focus .family { position: absolute; transform: translate(-50%, -50%); font: 900 1.6rem/0.9 var(--title); white-space: nowrap; }
+.focus .family:hover { text-decoration: underline; text-decoration-thickness: 3px; }
+
+/* the foot */
+.focus__foot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  padding: 0.7rem 1rem calc(0.7rem + env(safe-area-inset-bottom, 0px));
+  background: #000;
+  color: #fff;
+}
+.focus__foot :is(button, a):focus-visible { outline-color: #fff; box-shadow: none; }
+.focus__facts { font-size: 1rem; line-height: 1.3; }
+.focus__facts .face__new { vertical-align: -0.15rem; background: #fff; color: #000; }
+.focus .focus__style { font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.focus__links { display: flex; align-items: center; gap: 1rem; }
+.focus .hear { padding: 0.65rem 0; color: #fff; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.focus .hear--first { padding: 0.65rem 1rem; background: #fff; color: #000; text-decoration: none; }
+@media (max-width: 22rem) {
+  .focus__foot { flex-wrap: wrap; gap: 0.2rem; }
+  .focus__links { width: 100%; }
+}
+@media (min-width: 47.5rem) {
+  .focus__foot { padding-inline: 1.5rem; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .focus { transition: opacity 0.26s ease; }
+}

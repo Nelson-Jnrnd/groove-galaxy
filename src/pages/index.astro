@@ -14,14 +14,6 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
     <div class="stage" id="stage" data-state="loading" data-example={`${base}/example.json`} data-genres={`${base}/genres.json`} data-genres-more={`${base}/genres-more.json`} data-similar={`${base}/similar`}>
       <canvas id="canvas" class="stage__canvas"></canvas>
 
-      <!--
-        Exploration draws on its own canvas rather than borrowing the map's,
-        so the Galaxy underneath keeps its layout, its viewport and whichever
-        region was focused — which is what makes "Return to Galaxy" a matter
-        of taking this away again (EXP-REQ-19).
-      -->
-      <canvas id="explore-canvas" class="stage__canvas stage__canvas--explore" hidden></canvas>
-
       <!-- Lightweight hover/focus feedback before committing to a click (REQ-20) -->
       <div class="tip" id="tip" role="presentation" hidden></div>
 
@@ -105,14 +97,14 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             aria-pressed="false"
             aria-label="Explore over time"
             title="Move through the listening year by year"
-          ><span class="period__long">Explore over time</span><span class="period__short">Timeline</span> →</button>
+          ><span class="period__long">Explore over time</span><span class="period__short">By year</span></button>
         </div>
 
         <div class="zoom" role="group" aria-label="Zoom and view">
           <button type="button" class="zoom__btn" id="zoom-out" aria-label="Zoom out">−</button>
           <button type="button" class="zoom__btn" id="zoom-in" aria-label="Zoom in">+</button>
           <button type="button" class="zoom__btn zoom__btn--wide" id="reset" title="Reset the view">
-            reset
+            Reset
           </button>
           <button
             type="button"
@@ -120,7 +112,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             id="save"
             title="Save this view as an image"
           >
-            save
+            Save
           </button>
         </div>
       </div>
@@ -193,7 +185,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
         scripts/start.ts, as real buttons.
       -->
       <section class="start" id="start" aria-labelledby="start-h" hidden>
-        <button type="button" class="explore__btn start__exit" id="start-exit">← Exit to map</button>
+        <button type="button" class="explore__btn start__exit" id="start-exit">Back to the map</button>
         <div class="start__ask" id="start-ask">
           <h1 class="start__h" id="start-h" tabindex="-1">Where do you want to start?</h1>
           <div class="finder">
@@ -226,7 +218,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
       <!-- ─── Exploration Mode (EXP §9–§11) ─── -->
       <div class="explore" id="explore" hidden>
         <div class="explore__bar">
-          <nav class="trail" id="explore-trail" aria-label="Exploration trail"></nav>
+          <button type="button" class="explore__btn" id="explore-back">Back</button>
           <div class="finder finder--explore">
             <label class="sr-only" for="explore-search">Go to any artist</label>
             <input
@@ -243,28 +235,7 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             />
             <ul class="finder__results" id="explore-results" role="listbox" aria-label="Matching artists" hidden></ul>
           </div>
-          <div class="explore__actions">
-            <!-- The period this exploration inherited (§18): which Galaxy
-                 "beyond your Galaxy" is measured against. -->
-            <p class="explore__period quiet" id="explore-period"></p>
-            <div class="explore__zoom" role="group" aria-label="Zoom">
-              <button type="button" class="explore__btn" id="explore-zoom-out" aria-label="Zoom out">−</button>
-              <button type="button" class="explore__btn" id="explore-zoom-in" aria-label="Zoom in">+</button>
-            </div>
-            <button
-              type="button"
-              class="explore__btn"
-              id="explore-info"
-              aria-expanded="false"
-              aria-controls="explore-detail"
-            >
-              Artist info
-            </button>
-            <button type="button" class="explore__btn" id="explore-back">← Back</button>
-            <button type="button" class="explore__btn explore__btn--exit" id="explore-exit">
-              Return to Galaxy
-            </button>
-          </div>
+          <button type="button" class="explore__btn" id="explore-exit">Map</button>
         </div>
         <div class="explore__status quiet" id="explore-status-box" hidden>
           <span id="explore-status" role="status"></span>
@@ -272,15 +243,6 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
         </div>
       </div>
 
-      <!-- Opt-in artist detail: closed until "Artist info" is pressed, so it
-           no longer sits permanently over the canvas. -->
-      <aside
-        class="detail detail--explore"
-        id="explore-detail"
-        tabindex="-1"
-        aria-label="Artist detail"
-        hidden
-      ></aside>
     </div>
 
     <!--
@@ -463,14 +425,13 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
           <dd>
             The map is the territory this listener has actually played.
             The similarity data reaches past it, and exploring is how
-            you cross that border. Picking a group in the legend zooms into
+            you cross that border. Picking a group, on the map or in the list of groups, zooms into
             that region and works out which artists just outside the map its
             members point at — each one shown with the artists on the map
             responsible for it. Opening any artist's own system recentres
             everything on them: the artists closest to them in the data sit
             nearest, whether or not they have ever been played. Each
-            step outward asks about exactly one more artist, and the
-            trail along the top always shows the way back.
+            step outward asks about exactly one more artist, and Back always leads the way you came.
             <br /><br />
             "Beyond your Galaxy" means "not in the artist set this map is
             showing" — which depends on the period you picked. An artist
@@ -486,7 +447,8 @@ const base = import.meta.env.BASE_URL.replace(/\/$/, "");
             The closer they are, the more MusicBrainz's users agree that this
             is their genre. Around an artist, closer means more often played
             by the same people. In both, bigger means better known, and the
-            slices are styles. Choosing anything that has a name goes there.
+            slices are styles. Choosing an artist goes there, and
+            choosing a slice shows that style alone.
           </dd>
 
           <dt>Where it comes from</dt>

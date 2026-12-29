@@ -6,17 +6,17 @@ For a visitor who has no history to import: no account, no file, no listener.
 
 ## The rule
 
-Everything with a name on the canvas is a place, and choosing it goes there.
-Artists lead to artists, a style's label leads to that genre, and a genre
-leads back to its artists, so it is one graph to walk around in.
+Artists lead to artists, the styles in the foot of the page lead to those
+genres, and a genre leads back to its artists, so it is one graph to walk
+around in. The page itself is the one in `exploration-spec.md`, "The page as
+built".
 
-This differs from System View over a listener's map in three ways:
+This differs from System View over a listener's map in two ways:
 
 | | Over a map | Here |
 |---|---|---|
-| A style's label | focuses that style | opens that genre |
-| A node's mark | played or new | visited, as a second ring |
-| The panel | opens on request | starts open; on a phone its first lines stay in view |
+| A style in the foot | says what they play | opens that genre |
+| The mark on a cover | "+" for new to you | none |
 
 ## A genre in the middle
 
@@ -24,8 +24,8 @@ This differs from System View over a listener's map in three ways:
   others are the ones the genre fits best.
 - Distance is an order, truest to the genre first. How far people agree is
   often a tie, so it isn't shown as a percentage.
-- A slice is an artist's leading style *besides* this genre, or the next one
-  when most of the artists share that.
+- An artist is in the slice of their leading style *besides* this genre, or of
+  the next one when most of the artists share that.
 - Sizes run from the least to the best known of the artists on screen.
 - The artist somebody came from stays on screen if they are among its artists.
 
@@ -62,18 +62,18 @@ for it (`scripts/ask.ts`), so all three sets of files have to be made together.
 - A search that finds nothing offers names spelled much like it, and Enter
   takes the first of them.
 - Names in another script are shown in Latin letters where MusicBrainz has
-  them, with the original in the panel.
+  them.
 
 ## Addresses
 
 `?view=explore`, `&genre=trip+hop`, `&artist=Portishead&id=…`. The id says
 which namesake is meant and saves the search by name. Each hop is an entry in
 the browser's history, and the way there is kept with it, so Back, Forward and
-a reload bring back the route and the visited marks.
+a reload bring back the route.
 
 ## Left out on purpose
 
 - Saving favourites. It needs storage, a list and a way to export it. The
   route and shareable addresses do for now.
 - Lesser-known namesakes in the search. The best-known one is offered.
-- Comparing with an imported history, except for its play count in the panel.
+- Comparing with an imported history, except for its play count.

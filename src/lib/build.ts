@@ -10,6 +10,7 @@
  *   3. groups are found once the graph is whole;
  *   4. tags and cover art arrive afterwards, enriching a map already in use.
  */
+import { PALETTE } from "./look.ts";
 import * as api from "./artists.ts";
 import { norm } from "./names.ts";
 import { adjacency, louvain, type Edge, type Neighbour } from "./layout.ts";
@@ -85,12 +86,6 @@ const MIN_LABEL_SHARE = 0.4;
  * back to the group's own artists instead.
  */
 const MIN_QUALIFIED_SHARE = 0.2;
-
-/** Muted, tuned for the off-black ground, assigned by group size (OQ-8). */
-export const PALETTE = [
-  "#e3b23c", "#5fa877", "#6f9fd8", "#c98a9b", "#9b8bd0", "#d98b5f",
-  "#6fb3a8", "#b6a98c", "#8fae62", "#cf7f7f", "#7f9ec9", "#c0a5d3",
-];
 
 /**
  * REQ-5 / OQ-7 — radius from play count, logarithmically. Play counts run
@@ -442,7 +437,7 @@ export function nameGroups(clusters: Cluster[], artists: Artist[], tagLists: str
     // A tag that only covers part of the group says so, rather than reading
     // as if it covered everyone.
     cluster.label =
-      share >= MIN_LABEL_SHARE ? tag : `${tag} · ${Math.round(share * 100)}%`;
+      share >= MIN_LABEL_SHARE ? tag : `${tag}, ${Math.round(share * 100)}%`;
   }
 }
 

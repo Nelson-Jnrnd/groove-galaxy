@@ -301,7 +301,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
   const known = names.map((name) => ({ name, tracks: tracksOf(position.get(name)!) }));
   const ties = await gatherSimilarity(library, known, (done, total) => {
     if (!gone() && status) {
-      status.textContent = `Reading who sounds like whom — ${done} of ${total}`;
+      status.textContent = `Reading who sounds like whom: ${done} of ${total}`;
     }
   });
   if (gone()) return;
@@ -315,10 +315,10 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     playsLabel: (a) => {
       const plays = table.get(a.id)?.states.get(selected)?.plays || 0;
       const label = frames.get(selected)?.label || selected;
-      return `${plural(plays, "play")} · ${label}`;
+      return `${plural(plays, "play")} in ${label}`;
     },
     imageCaption: () =>
-      `${host.title} · ${frames.get(selected)?.label || selected}`,
+      `${host.title}, ${frames.get(selected)?.label || selected}`,
     // The year's own rank is in the temporal block below; ranking by the
     // whole range's totals here would just disagree with it.
     rankLine: () => null,
@@ -528,10 +528,10 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     view.setCaptionScope(
       `${host.title} in ${frame.label}: ` +
         `${plural(summary.activeArtists, "artist")} played that ${unit}, sized by plays in ${frame.label}. Positions are the ` +
-        `same in every ${unit} — only the listening moves.`,
+        `same in every ${unit}, only the listening moves.`,
     );
     view.setStatus(
-      `${frame.label} · ${plural(summary.totalPlays, "mapped play")}`,
+      `${frame.label}, ${plural(summary.totalPlays, "mapped play")}`,
     );
     if (note) {
       note.hidden = summary.activeArtists > 0;
@@ -545,7 +545,7 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     }
 
     line(
-      `${plural(summary.totalPlays, "mapped play")} · ${plural(
+      `${plural(summary.totalPlays, "mapped play")}, ${plural(
         summary.activeArtists,
         "active artist",
       )}`,
@@ -553,12 +553,12 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
     if (summary.topArtist) line(`Most played: ${summary.topArtist}`);
     if (summary.biggestRiser) {
       line(
-        `Biggest rise: ${summary.biggestRiser.name} (${summary.biggestRiser.from} → ${summary.biggestRiser.to})`,
+        `Biggest rise: ${summary.biggestRiser.name} (${summary.biggestRiser.from} to ${summary.biggestRiser.to})`,
       );
     }
     if (summary.biggestFaller) {
       line(
-        `Biggest fall: ${summary.biggestFaller.name} (${summary.biggestFaller.from} → ${summary.biggestFaller.to})`,
+        `Biggest fall: ${summary.biggestFaller.name} (${summary.biggestFaller.from} to ${summary.biggestFaller.to})`,
       );
     }
     if (summary.newThisFrame.length) {
@@ -572,9 +572,9 @@ export async function startTimeline(host: TimelineHost): Promise<void> {
       const before =
         c.previousShare === null
           ? ""
-          : ` (${Math.round(c.previousShare * 100)}% → ${Math.round(c.share * 100)}%)`;
+          : ` (${Math.round(c.previousShare * 100)}% to ${Math.round(c.share * 100)}%)`;
       line(
-        `Largest group: ${c.label.replace(/ · \d+%$/, "")} · ${Math.round(c.share * 100)}% of listening${before}`,
+        `Largest group: ${c.label.replace(/, \d+%$/, "")}, ${Math.round(c.share * 100)}% of listening${before}`,
       );
       // §45 — the group keeps its name; only its core changes year to year.
       if (c.core.length) line(`${frame.label} core: ${c.core.join(", ")}`, "timeline__fact timeline__fact--quiet");
