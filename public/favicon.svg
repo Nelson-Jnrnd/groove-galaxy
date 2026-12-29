@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#f2f4f7"/>
-  <circle cx="11" cy="12" r="6" fill="#2b6fe0"/>
-  <circle cx="22" cy="19" r="4.5" fill="#12915b"/>
-  <circle cx="9.5" cy="24" r="2.6" fill="#d98a00"/>
-  <circle cx="24" cy="8" r="2.2" fill="#dd3f73"/>
+  <rect width="32" height="32" fill="#000000"/>
+  <circle cx="11" cy="12" r="6" fill="#4a93ff"/>
+  <circle cx="22" cy="19" r="4.5" fill="#00b36b"/>
+  <circle cx="9.5" cy="24" r="2.6" fill="#ffb400"/>
+  <circle cx="24" cy="8" r="2.2" fill="#ff77a8"/>
 </svg>

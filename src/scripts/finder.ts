@@ -182,7 +182,7 @@ export function wireFinder(options: FinderOptions): Finder {
     const local = all.slice(0, MAX_LOCAL);
     const more =
       all.length > local.length
-        ? `${all.length - local.length} more — keep typing to narrow it down`
+        ? `${all.length - local.length} more, keep typing to narrow it down`
         : "";
     const ask = options.remote && text.length >= MIN_REMOTE_CHARS;
     asking = Boolean(ask);

@@ -1,36 +1,31 @@
 /**
- * What the canvases are painted with. The page around them has the same
- * colours as custom properties, in styles/global.css.
+ * What the map is painted with, like a printed poster: flat vivid colours,
+ * black, white, and one very big narrow typeface. The page around it has the
+ * same colours as custom properties, in styles/global.css.
  */
-
-/** Red, green and blue, for use inside `rgba()`. */
-export const INK_RGB = "22, 26, 34";
-const GROUND_RGB = "242, 244, 247";
-
-export const GROUND = "#f2f4f7";
-export const INK = "#161a22";
-export const SOFT = "#465063";
+export const GROUND = "#ffffff";
+export const INK = "#000000";
+export const SOFT = "#3d3d3d";
 export const PANEL = "#ffffff";
-export const ACCENT = "#2b59d9";
-/** Behind a name, so that it reads on top of anything. */
-export const HALO = `rgba(${GROUND_RGB}, 0.92)`;
 /** An artist who belongs to no group, or whose group doesn't matter here. */
-export const UNCLUSTERED = "#8b94a4";
+export const UNCLUSTERED = "#8a8a8a";
 /** The one colour "new to you" gets. */
-export const FRESH = "#15803d";
-export const freshA = (alpha: number) => `rgba(21, 128, 61, ${alpha})`;
-export const inkA = (alpha: number) => `rgba(${INK_RGB}, ${alpha})`;
+export const FRESH = "#0a7a3d";
+export const FONT = '"Sofia Sans", system-ui, sans-serif';
+/** For names that have to be read from afar. */
+export const BIG_FONT = '"Sofia Sans Extra Condensed", "Sofia Sans", system-ui, sans-serif';
 
-export const FONT = `"Figtree", system-ui, sans-serif`;
-
-/** Clear on the pale ground, neighbours far apart, assigned by group size (OQ-8). */
+/** Black reads on every one of them; assigned by group size (OQ-8). */
 export const PALETTE = [
-  "#d98a00", "#12915b", "#2b6fe0", "#dd3f73", "#7a4fd8", "#e0601c",
-  "#0b8f98", "#8c7440", "#5f8f14", "#c53030", "#4a7fb5", "#a552c0",
+  "#ffb400", "#00b36b", "#4a93ff", "#ff77a8", "#ae92ff", "#ff7033",
+  "#1cc4ca", "#cfa95e", "#a0cf30", "#f5564c", "#86b9ea", "#dc8cf2",
 ];
 
 const channels = (hex: string) =>
   [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const alphaOf = (hex: string, alpha: number) => `rgba(${channels(hex).join(", ")}, ${alpha})`;
+export const freshA = (alpha: number) => alphaOf(FRESH, alpha);
+export const inkA = (alpha: number) => alphaOf(INK, alpha);
 
 /** A `share` of one colour laid over another. Both as `#rrggbb`. */
 export function mix(over: string, under: string, share: number): string {
@@ -41,6 +36,4 @@ export function mix(over: string, under: string, share: number): string {
 }
 
 /** The ground a group stands on. */
-export const zoneColor = (color: string, strength = 1) => mix(color, GROUND, 0.27 * strength);
-/** The plate a group's name is written on: dark enough for white letters. */
-export const plateColor = (color: string) => mix(color, INK, 0.74);
+export const zoneColor = (color: string, strength = 1) => mix(color, GROUND, strength);

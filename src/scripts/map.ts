@@ -20,18 +20,17 @@
  * left the same way as the others.
  */
 import {
-  ACCENT,
+  BIG_FONT,
   FONT,
   FRESH,
   GROUND,
-  HALO,
   INK,
   PANEL,
   SOFT,
   UNCLUSTERED,
   freshA,
   inkA,
-  plateColor,
+  mix,
   zoneColor,
 } from "../lib/look.ts";
 import {
@@ -99,8 +98,6 @@ const RESTING_LINKS = 2;
  * room between them, and this is what that room is spent on.
  */
 const SWELL = 1.15;
-/** What a bubble casts on the ground under it. */
-const SHADOW = "rgba(30, 41, 70, 0.14)";
 /** How far a group's ground reaches past its bubbles, in world units. */
 const ZONE_REACH = 37;
 /** Two bubbles with less than this between them stand on one piece of ground. */
@@ -576,8 +573,8 @@ export async function start(): Promise<void> {
 
   function describeView(state: ViewState) {
     return state.mode === "timeline"
-      ? `${TITLES[state.library]} · timeline`
-      : `${TITLES[state.library]} · ${periodInfo(state.period).label}`;
+      ? `${TITLES[state.library]}, year by year`
+      : `${TITLES[state.library]}, ${periodInfo(state.period).label}`;
   }
 
   function render(state: ViewState) {
@@ -858,7 +855,7 @@ export async function start(): Promise<void> {
     return (
       !active ||
       active === document.body ||
-      Boolean(active.closest("#explore, #explore-detail"))
+      Boolean(active.closest("#explore, #focus"))
     );
   }
 
@@ -937,8 +934,6 @@ export async function start(): Promise<void> {
         opening = null;
         explorer = startExplorer({
           stage,
-          title: TITLES[state.library],
-          period: state.period,
           origin: originOf(map),
           anchor: { kind: "artist", name: state.explore! },
           entryFrom,
@@ -1143,8 +1138,6 @@ export async function start(): Promise<void> {
     if (!still) stage.classList.add("explore-enter");
     explorer = startExplorer({
       stage,
-      title: "",
-      period: DEFAULT_PERIOD,
       origin: { kind: "galaxy" },
       anchor: place,
       entryFrom: chosenFrom,
@@ -1490,12 +1483,13 @@ function boot(
       const search = controls.querySelector<HTMLElement>(".finder")!;
       const periods = controls.querySelector<HTMLElement>(".periods")!;
       const top = controls.offsetTop;
-      const below = periods.offsetTop > height / 2;
+      const below = periods.offsetTop + top > height / 2;
+      const allBelow = search.offsetTop + top > height / 2;
       topInset = top + Math.max(
-        search.offsetTop + search.offsetHeight,
-        below ? 0 : periods.offsetTop + periods.offsetHeight,
+        allBelow ? -top : search.offsetTop + search.offsetHeight,
+        below ? -top : periods.offsetTop + periods.offsetHeight,
       );
-      bottomInset = below ? height - top - periods.offsetTop : 0;
+      bottomInset = below ? height - top - (allBelow ? search.offsetTop : periods.offsetTop) : 0;
     }
     computeHome();
     if (!framed || following) {
@@ -1748,13 +1742,6 @@ function boot(
       const color = colorOf(a);
       ctx.globalAlpha = alpha;
 
-      if (r > 5) {
-        ctx.beginPath();
-        ctx.arc(sx, sy + r * 0.09 + 1, r * 1.05, 0, Math.PI * 2);
-        ctx.fillStyle = SHADOW;
-        ctx.fill();
-      }
-
       if (r >= ART_AT && !saveData) enqueue(a);
       const img = images.get(a.id);
 
@@ -1767,7 +1754,7 @@ function boot(
         ctx.drawImage(img, sx - r, sy - r, r * 2, r * 2);
         ctx.restore();
       } else {
-        ctx.fillStyle = color;
+        ctx.fillStyle = mix(color, INK, 0.62);
         ctx.fill();
       }
 
@@ -1775,8 +1762,8 @@ function boot(
       // that is what keeps 300 different covers reading as one map.
       const emphasised = a === selected || a === hovered || a === focused;
       if (emphasised || (img && r >= ART_AT)) {
-        ctx.lineWidth = emphasised ? 3 : clamp(r * 0.09, 1.5, 3.5);
-        ctx.strokeStyle = emphasised ? INK : color;
+        ctx.lineWidth = emphasised ? 4 : clamp(r * 0.09, 1.5, 3.5);
+        ctx.strokeStyle = emphasised ? INK : GROUND;
         ctx.stroke();
       }
 
@@ -1818,7 +1805,7 @@ function boot(
     }
     const boxes = labels.map((label): Written => {
       const size = clamp(label.r * 0.34, 12, 16);
-      const font = `${label.emphasised ? 700 : 600} ${size.toFixed(1)}px ${FONT}`;
+      const font = `${label.emphasised ? 800 : 700} ${size.toFixed(1)}px ${FONT}`;
       const text = label.emphasised && width > 800 ? label.name : shorten(label.name);
       const wide = textWidth(text, font);
       return {
@@ -1839,24 +1826,24 @@ function boot(
     // Pressed like the bubbles are, unless they are stepping aside.
     plates = written.flatMap(({ group, label, x, y, width, height }) =>
       group && label.alpha > 0.5 ? [{ group, x, y, width, height }] : []);
-    for (const { label, text, font, x, y, width: wide, height: tall, group } of written) {
+    for (const { label, text, font, x, y, height: tall, group } of written) {
       // A fading artist's name fades with it rather than hanging over an
       // empty patch of map.
       ctx.globalAlpha = label.alpha;
       ctx.font = font;
       if (group) {
-        // On a plate, because what is under it has the same colour.
-        ctx.beginPath();
-        ctx.roundRect(x - wide / 2, y, wide, tall, tall / 2);
-        ctx.fillStyle = plateColor(group.color);
-        ctx.fill();
-        ctx.fillStyle = PANEL;
+        // The ground runs around the letters, so covers don't break them up.
+        ctx.lineWidth = tall * 0.24;
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = zoneColor(group.color);
+        ctx.strokeText(text, x, y + PLATE);
+        ctx.fillStyle = INK;
         ctx.fillText(text, x, y + PLATE);
         continue;
       }
       ctx.lineWidth = 3.5;
       ctx.lineJoin = "round";
-      ctx.strokeStyle = HALO;
+      ctx.strokeStyle = GROUND;
       ctx.strokeText(text, x, y);
       ctx.fillStyle = INK;
       ctx.fillText(text, x, y);
@@ -1870,8 +1857,8 @@ function boot(
       const zoomed = view.scale / home.scale;
       const alpha = clamp((GROUP_NAMES_UNTIL - zoomed) / 0.6, 0, 1) * (aside ? 0.35 : 1);
       if (alpha <= 0.02) return [];
-      const size = clamp(Math.min(width, height) * 0.024, 15, 19);
-      const font = `700 ${size.toFixed(1)}px ${FONT}`;
+      const size = clamp(Math.min(width, height) * 0.036, 31, 46);
+      const font = `900 ${size.toFixed(1)}px ${BIG_FONT}`;
       return clusters.flatMap((c): Written[] => {
         // Weighted by size, so that the name sits where the group is thickest
         // and follows the listening in the timeline.
@@ -1887,12 +1874,14 @@ function boot(
         const sx = toScreenX(x / weight);
         const tall = size * 1.05 + PLATE * 2;
         const sy = toScreenY(y / weight) - tall / 2;
-        const wide = textWidth(c.label, font) + size * 1.3;
+        // How well the name fits is in the list of groups; the map has the name.
+        const name = c.label.replace(/, \d+%$/, "");
+        const wide = textWidth(name, font) + size * 0.3;
         if (sx < 0 || sx > width) return [];
         const at = insideX(sx, wide, width);
         return [{
           label: { alpha, emphasised: false },
-          text: c.label,
+          text: name,
           font,
           group: c,
           x: at,
@@ -1959,7 +1948,7 @@ function boot(
         if (focusCluster && a.cluster !== focusCluster.id) alpha *= DIMMED;
         if (matches) alpha *= 0.3;
         ctx.globalAlpha = alpha;
-        ctx.strokeStyle = colorOf(a);
+        ctx.strokeStyle = GROUND;
         ctx.beginPath();
         ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
         ctx.lineTo(toScreenX(other.x), toScreenY(other.y));
@@ -2392,7 +2381,7 @@ function boot(
       pen.fillStyle = SOFT;
       pen.fillText(options.imageCaption?.() ?? meta.title, 14, height + footer / 2);
       pen.textAlign = "right";
-      pen.fillStyle = ACCENT;
+      pen.fillStyle = INK;
       pen.fillText("Groove Galaxy", width - 14, height + footer / 2);
 
       const blob = await new Promise<Blob | null>((done) => copy.toBlob(done, "image/png"));
@@ -2438,7 +2427,7 @@ function boot(
       return;
     }
     tip.hidden = false;
-    tip.textContent = `${node.candidate.name} · beyond your Galaxy · ${plural(
+    tip.textContent = `${node.candidate.name}, beyond your Galaxy, ${plural(
       node.candidate.supportCount,
       "link",
     )} into this region`;
@@ -2467,7 +2456,7 @@ function boot(
       return;
     }
     tip.hidden = false;
-    tip.textContent = `${a.name} · ${playsLabel(a)}`;
+    tip.textContent = `${a.name}, ${playsLabel(a).replace(" · ", " ")}`;
     positionTip(clientX, clientY);
   }
 
@@ -2575,6 +2564,7 @@ function boot(
     const kicker = el("p", "detail__kicker");
     const swatch = el("span", "detail__swatch");
     swatch.style.background = colorOf(a);
+    detail.style.setProperty("--tone", colorOf(a));
     swatch.setAttribute("aria-hidden", "true");
     kicker.append(
       swatch,
@@ -2596,11 +2586,11 @@ function boot(
     plays.append(
       el("strong", undefined, head),
       document.createTextNode(
-        `${rest.length ? ` · ${rest.join(" · ")}` : ""}${rank ? ` — ${rank}` : ""}`,
+        `${rest.length ? ` ${rest.join(", ")}` : ""}${rank ? `, ${rank}` : ""}`,
       ),
     );
 
-    body.append(kicker, title, plays);
+    body.append(title, plays, kicker);
 
     const extra = options.detailExtra?.(a);
     if (extra) body.append(extra);
@@ -2612,7 +2602,7 @@ function boot(
     }
 
     const link = el("p", "detail__links");
-    const anchor = el("a", undefined, "Find on Spotify ↗");
+    const anchor = el("a", undefined, "Find on Spotify");
     anchor.href = listenUrl(a.name);
     anchor.target = "_blank";
     anchor.rel = "noopener noreferrer";
@@ -2622,7 +2612,7 @@ function boot(
     // §15 — exploring never requires focusing a whole region first. One
     // artist you like is reason enough to look at what surrounds it.
     if (options.onExplore) {
-      const explore = el("button", "detail__explore", "Explore from here →");
+      const explore = el("button", "detail__explore", "Explore from here");
       explore.type = "button";
       explore.title = `Open the artists around ${a.name}`;
       explore.addEventListener("click", () => options.onExplore!(a.name));
@@ -2678,7 +2668,7 @@ function boot(
           "detail__why",
           a.byHabit
             ? "ListenBrainz doesn't know yet who sounds like this artist, so your own listening decided where the bubble went."
-            : "Similarity comes from what ListenBrainz users play together — it is what pulled these bubbles together.",
+            : "Similarity comes from what ListenBrainz users play together. It is what pulled these bubbles together.",
         ),
       );
     } else {
@@ -3216,11 +3206,12 @@ function boot(
     const title = el("h2", "cluster__title", c.label);
     const swatch = el("span", "cluster__swatch");
     swatch.style.background = c.color;
+    $("cluster-panel").style.setProperty("--tone", c.color);
     swatch.setAttribute("aria-hidden", "true");
     title.prepend(swatch);
 
     const share = totalPlays
-      ? ` · ${Math.round((c.plays / totalPlays) * 100)}% of this Galaxy`
+      ? `, ${Math.round((c.plays / totalPlays) * 100)}% of this Galaxy`
       : "";
     const facts = el(
       "p",
@@ -3244,7 +3235,7 @@ function boot(
     const why = el(
       "p",
       "cluster__why",
-      "This group emerged from the similarity data itself — nobody sorted " +
+      "This group emerged from the similarity data itself. Nobody sorted " +
         "these artists into it, and its name is simply the tag most " +
         "distinctive to whoever landed here.",
     );
@@ -3357,7 +3348,7 @@ function boot(
     kicker.append(
       ring,
       document.createTextNode(
-        visited ? "Beyond your Galaxy · explored on this trail" : "Beyond your Galaxy",
+        visited ? "Beyond your Galaxy, explored on this trail" : "Beyond your Galaxy",
       ),
     );
 
@@ -3371,7 +3362,7 @@ function boot(
     );
 
     const link = el("p", "detail__links");
-    const anchor = el("a", undefined, "Find on Spotify ↗");
+    const anchor = el("a", undefined, "Find on Spotify");
     anchor.href = listenUrl(candidate.name);
     anchor.target = "_blank";
     anchor.rel = "noopener noreferrer";
@@ -3379,7 +3370,7 @@ function boot(
     body.append(link);
 
     if (options.onExplore) {
-      const explore = el("button", "detail__explore", "Explore this artist →");
+      const explore = el("button", "detail__explore", "Explore this artist");
       explore.type = "button";
       explore.title = `Open the artists around ${candidate.name}`;
       explore.addEventListener("click", () => options.onExplore!(candidate.name));
@@ -3532,7 +3523,7 @@ function boot(
       nudge();
       setStatus(
         done < total
-          ? `Placing artists — ${done} of ${total}`
+          ? `Placing artists: ${done} of ${total}`
           : "Settling…",
       );
     },
@@ -3559,9 +3550,9 @@ function boot(
     finish(failed) {
       const cached = cache.summary();
       setStatus(
-        `${meta.title} · ${plural(artists.length, "artist")}` +
-          (failed ? ` · ${failed} not looked up` : "") +
-          (cached ? ` · ${cached}` : ""),
+        `${meta.title}, ${plural(artists.length, "artist")}` +
+          (failed ? `, ${failed} not looked up` : "") +
+          (cached ? `, ${cached}` : ""),
       );
       nudge();
     },

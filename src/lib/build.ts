@@ -437,7 +437,7 @@ export function nameGroups(clusters: Cluster[], artists: Artist[], tagLists: str
     // A tag that only covers part of the group says so, rather than reading
     // as if it covered everyone.
     cluster.label =
-      share >= MIN_LABEL_SHARE ? tag : `${tag} · ${Math.round(share * 100)}%`;
+      share >= MIN_LABEL_SHARE ? tag : `${tag}, ${Math.round(share * 100)}%`;
   }
 }
 

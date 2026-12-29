@@ -55,7 +55,3 @@ export function showCover(box: HTMLElement, url: string) {
 
 /** The phone layout, where panels are sheets along the bottom. */
 export const isNarrow = () => window.matchMedia("(max-width: 44rem)").matches;
-
-/** …which exploring without a Galaxy also does on a tablet held upright. */
-export const isSheet = () =>
-  isNarrow() || window.matchMedia("(max-width: 60rem) and (orientation: portrait)").matches;

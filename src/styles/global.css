@@ -1,42 +1,44 @@
 /* ------------------------------------------------------------------ *
    Groove Galaxy
-   A pale ground with white, rounded furniture on it, so that the
-   covers and the groups' colours are what stands out. The canvases
-   are painted with the same colours, from lib/look.ts.
+   A printed poster: flat vivid colours on white, black furniture along
+   the edges, and one very big narrow typeface. No soft shadows, frosted
+   glass or capsules, and a border only around what can be pressed. The
+   canvas is painted with the same colours, from lib/look.ts.
  * ------------------------------------------------------------------ */
 
 :root {
   /* surfaces */
-  --bg: #f2f4f7;
-  --bg-soft: #ffffff;
-  --bg-panel: rgba(255, 255, 255, 0.97);
-  --hover: #eaeef4;
-  --border: #e1e5eb;
-  --border-strong: #cbd2dc;
+  --bg: #fff;
+  --bg-soft: #fff;
+  --bg-panel: #fff;
+  --hover: #ebebeb;
+  --border: #000;
+  --border-strong: #000;
 
   /* text */
-  --text: #161a22;
-  --text-dim: #465063;
-  --text-faint: #5f697b;
+  --text: #000;
+  --text-dim: #333;
+  --text-faint: #4d4d4d;
 
   /* accents: what can be pressed, and what is new or current */
-  --accent: #2b59d9;
-  --accent-strong: #1f47b8;
-  --accent-wash: rgba(43, 89, 217, 0.08);
-  --on-accent: #ffffff;
-  --fresh: #15803d;
-  --fresh-soft: #15803d;
+  --accent: #000;
+  --accent-strong: #333;
+  --accent-wash: #ebebeb;
+  --on-accent: #fff;
+  --fresh: #0a7a3d;
+  --fresh-soft: #0a7a3d;
 
   /* depth */
-  --lift: 0 2px 10px rgba(30, 41, 70, 0.12);
-  --float: 0 10px 34px rgba(30, 41, 70, 0.18);
+  --lift: none;
+  --float: none;
 
   /* type */
-  --sans: "Figtree", system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  --sans: "Sofia Sans", system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  --title: "Sofia Sans Extra Condensed", "Sofia Sans", system-ui, sans-serif;
 
   --pad: clamp(0.85rem, 3vw, 1.4rem);
-  --radius: 20px;
-  --pill: 999px;
+  --radius: 0px;
+  --pill: 0px;
 }
 
 * { box-sizing: border-box; }
@@ -81,7 +83,7 @@ input:focus-visible,
   outline-offset: 2px;
   border-radius: 4px;
 }
-::selection { background: rgba(43, 89, 217, 0.2); }
+::selection { background: #ffb400; }
 
 p { margin: 0; }
 
@@ -251,7 +253,6 @@ p { margin: 0; }
   box-shadow: var(--lift);
   border-radius: var(--pill);
   padding: 0.5rem 1.1rem;
-  backdrop-filter: blur(8px);
 }
 .finder__input::placeholder { color: var(--text-faint); }
 .finder__input:focus { border-color: var(--fresh-soft); outline: none; }
@@ -270,7 +271,6 @@ p { margin: 0; }
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: 18px;
-  backdrop-filter: blur(10px);
   box-shadow: var(--float);
 }
 .finder__result {
@@ -306,7 +306,6 @@ p { margin: 0; }
   font-family: var(--sans);
   font-size: 0.95rem;
   line-height: 1;
-  backdrop-filter: blur(8px);
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 .zoom__btn:disabled { opacity: 0.4; cursor: default; }
@@ -344,7 +343,6 @@ p { margin: 0; }
   border: 1px solid transparent;
   box-shadow: var(--lift);
   border-radius: 20px;
-  backdrop-filter: blur(10px);
   overflow: hidden;
   /* However short the map is, the button that closes the list stays on it. */
   display: flex;
@@ -421,7 +419,6 @@ p { margin: 0; }
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  backdrop-filter: blur(12px);
   box-shadow: var(--float);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -578,7 +575,6 @@ p { margin: 0; }
   border: 1px solid transparent;
   box-shadow: var(--lift);
   border-radius: var(--pill);
-  backdrop-filter: blur(8px);
   /* Six windows plus the timeline door don't fit a phone; the row scrolls
      rather than wrapping into the map. */
   overflow-x: auto;
@@ -1015,7 +1011,6 @@ p { margin: 0; }
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  backdrop-filter: blur(12px);
   box-shadow: var(--float);
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -1148,7 +1143,7 @@ p { margin: 0; }
 .detail__explore:hover { background: var(--accent-strong); border-color: var(--accent-strong); }
 
 /* ---------- System View ---------- */
-.stage__canvas--explore { position: absolute; inset: 0; z-index: 4; opacity: 1; }
+
 /* While exploring, the Galaxy's own furniture steps aside — but the map
    itself is never torn down, so coming back is instant and unchanged. */
 .stage[data-explore="true"] #canvas,
@@ -1170,20 +1165,12 @@ p { margin: 0; }
    stays plain `display: none` throughout either way: it is never a
    crossfade partner, just what is revealed once Exploration Mode has
    finished moving. */
-.stage.explore-enter .stage__canvas--explore,
-.stage.explore-leave .stage__canvas--explore,
 .stage.explore-enter .explore,
-.stage.explore-leave .explore,
-.stage.explore-enter #explore-detail,
-.stage.explore-leave #explore-detail { opacity: 0; }
+.stage.explore-leave .explore { opacity: 0; }
 /* What is on its way out can't be pressed any more. */
-.stage.explore-leave .explore > *,
-.stage.explore-leave #explore-detail,
-.stage.explore-leave .stage__canvas--explore { pointer-events: none; }
+.stage.explore-leave .explore > * { pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .stage__canvas--explore,
-  .explore,
-  .detail--explore {
+  .explore {
     transition: opacity 0.26s ease;
     will-change: opacity;
   }
@@ -1210,15 +1197,8 @@ p { margin: 0; }
   background: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
-  backdrop-filter: blur(12px);
 }
-.explore__actions { display: flex; align-items: center; gap: 0.35rem; margin-left: auto; }
-.explore__period {
-  font-family: var(--sans);
-  font-size: 0.75rem;
-  color: var(--text-faint);
-  margin-right: 0.2rem;
-}
+
 .explore__btn {
   appearance: none;
   -webkit-appearance: none;
@@ -1235,34 +1215,6 @@ p { margin: 0; }
 .explore__btn:hover { color: var(--text); }
 .explore__btn--exit { color: var(--accent); }
 
-.trail {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  flex: 1 1 12rem;
-  min-width: 0;
-  overflow: hidden;
-}
-.trail__step {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  color: var(--text-dim);
-  background: none;
-  border: none;
-  padding: 0.2rem 0.3rem;
-  font-family: var(--sans);
-  font-size: 0.84rem;
-  max-width: 11rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.trail__step:hover { color: var(--text); text-decoration: underline; }
-.trail__step--home { color: var(--accent); }
-.trail__step.is-here { color: var(--text); font-weight: 500; cursor: default; }
-.trail__sep { color: var(--text-faint); font-size: 0.8rem; flex: 0 0 auto; }
-
 .explore__status {
   display: flex;
   align-items: center;
@@ -1275,13 +1227,6 @@ p { margin: 0; }
   font-size: 0.78rem;
 }
 
-.detail--explore {
-  top: calc(var(--pad) + var(--explore-bar, 3.2rem) + 0.6rem);
-  max-height: calc(100% - var(--explore-bar, 3.2rem) - 0.6rem - 2 * var(--pad));
-}
-.explore__zoom { display: flex; gap: 0.25rem; }
-.finder--explore { flex: 0 1 15rem; }
-.finder--explore .finder__input { padding: 0.32rem 0.6rem; font-size: 0.82rem; }
 .near__badge {
   font-family: var(--sans);
   font-size: 0.6rem;
@@ -1306,23 +1251,8 @@ p { margin: 0; }
     width: auto;
     max-height: 48%;
   }
-  .detail--explore {
-    top: auto;
-    bottom: var(--pad);
-    left: var(--pad);
-    right: var(--pad);
-    width: auto;
-    max-height: 46%;
-  }
-  .trail__step { max-width: 9rem; }
-  /* The bar becomes rows of its own: where you are, where to go, and the
-     buttons, which have to stay on one line. */
-  .trail { flex: 1 1 100%; }
-  .finder--explore { flex: 1 1 100%; }
-  .explore__period { display: none; }
   .explore { grid-template-columns: minmax(0, 1fr); }
-  .explore__actions { flex: 1 1 100%; margin-left: 0; gap: 0.25rem; }
-  .explore__zoom { margin-right: auto; }
+
   .explore__btn { padding: 0.55rem 0.45rem; font-size: 0.75rem; white-space: nowrap; }
 }
 
@@ -1368,7 +1298,6 @@ p { margin: 0; }
 @media (max-width: 56rem) {
   .period__long { display: none; }
   .period__short { display: inline; }
-  .explore__period { display: none; }
   .controls .finder { flex-basis: 11rem; }
 }
 
@@ -1382,12 +1311,6 @@ p { margin: 0; }
   .app { min-height: 17rem; }
   .caption__scope { display: none; }
   .legend__body { max-height: 9rem; }
-}
-@media (max-height: 30rem) and (min-width: 44.01rem) {
-  /* The bar stays on one line; pinching does what its zoom buttons do. */
-  .explore__bar { flex-wrap: nowrap; }
-  .explore__zoom { display: none; }
-  .finder--explore { flex: 1 1 8rem; }
 }
 
 /* Fingers need more room than a mouse pointer. */
@@ -1411,16 +1334,12 @@ p { margin: 0; }
   .legend__toggle { padding: 0.85rem 0.7rem; }
   .legend__btn { padding: 0.65rem 0.35rem; }
   .explore__btn { padding: 0.8rem 0.6rem; }
-  .explore__zoom .explore__btn { min-width: 2.5rem; }
   .timeline__btn,
   .timeline__exit { padding: 0.75rem 0.7rem; }
   .timeline__frame { padding: 0.75rem 0.6rem; }
 }
 @media (pointer: coarse) and (max-width: 44rem) {
   .explore__btn { padding: 0.8rem 0.4rem; }
-  /* Pinching does the same, and the row is full without them. */
-  .explore__zoom { display: none; }
-  .explore__actions { justify-content: flex-end; }
   .controls .finder { flex-basis: 6rem; }
 }
 
@@ -1474,11 +1393,8 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .app:has(.stage[data-view]) .timeline { display: none !important; }
 .app:has(.stage[data-view]) .caption__scope { color: var(--text-dim); }
 
-/* Its own way in would hold it in place while everything else fades. */
-.stage[data-view] .detail--explore { animation: none; }
 .detail:focus-visible { outline: 2px solid var(--fresh); outline-offset: -2px; }
 #caption-asof:empty { display: none; }
-.detail__original { margin: -0.15rem 0 0.4rem; font-size: 0.86rem; color: var(--text-dim); }
 
 .stage[data-view] .explore__status { color: var(--text); font-size: 0.86rem; border: 1px solid var(--border-strong); padding: 0.5rem 0.7rem; }
 
@@ -1564,12 +1480,7 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .star:hover .star__disc,
 .star:focus-visible .star__disc { border-color: var(--text); box-shadow: 0 0 0 1px var(--text); }
 .star.is-off { opacity: 0.22; }
-.star__moon {
-  position: absolute;
-  border-radius: 50%;
-  background: var(--c);
-  border: 1.2px solid var(--c);
-}
+
 .star--family { padding-top: 10px; gap: 7px; white-space: normal; }
 .sky__title {
   position: absolute;
@@ -1587,38 +1498,6 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
   .star { transition: opacity 0.2s ease; }
 }
 
-.detail__listen { display: flex; flex-wrap: wrap; gap: 0.45rem; }
-.listen {
-  appearance: none;
-  -webkit-appearance: none;
-  cursor: pointer;
-  padding: 0.45rem 0.75rem;
-  color: var(--text);
-  background: none;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--pill);
-  font: inherit;
-  line-height: 1.2;
-}
-.listen:hover { color: var(--accent); border-color: var(--accent-strong); text-decoration: none; }
-.listen--more { margin-left: auto; color: var(--text-dim); }
-.near__badge--visited { color: var(--accent); }
-.route li { display: flex; align-items: center; }
-.route__here { padding: 0.2rem 0; }
-.route { margin: 0.5rem 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 0.2rem 0.4rem; font-size: 0.85rem; }
-.route li:not(:last-child)::after { content: "→"; margin-left: 0.4rem; color: var(--text-faint); }
-.route__stop {
-  appearance: none;
-  -webkit-appearance: none;
-  background: none;
-  border: 0;
-  padding: 0.2rem 0;
-  cursor: pointer;
-  font: inherit;
-  color: var(--text-dim);
-}
-.route__stop:hover { color: var(--text); text-decoration: underline; }
-
 @media (max-width: 62rem) and (min-width: 44.01rem) {
   .start__ask { width: 19rem; }
   .start__h { font-size: 1.25rem; }
@@ -1630,34 +1509,8 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
   .start__h { font-size: 1.22rem; margin-bottom: 0.65rem; }
   .sky { position: relative; inset: auto; flex: 1 1 auto; min-height: 20rem; }
   .star { font-size: 0.9rem; }
-
   /* In a System the picture needs the room more than its caption does. */
   .app:has(.stage[data-view="place"]) .caption { display: none; }
-  /* Without zoom and info there is room for the buttons beside the trail. */
-  .stage[data-view] .trail { flex: 1 1 6rem; }
-  .stage[data-view] .explore__actions { flex: 0 0 auto; }
-  .stage[data-view] .finder--explore { order: 1; }
-}
-/* The same condition as isSheet() in scripts/panel.ts. */
-@media (max-width: 44rem), (max-width: 60rem) and (orientation: portrait) {
-  .stage[data-view] #explore-info { display: none; }
-  .stage[data-view] .detail--explore {
-    top: auto;
-    bottom: var(--pad);
-    left: var(--pad);
-    right: var(--pad);
-    width: auto;
-    max-height: 46%;
-  }
-  .stage[data-view] .detail--explore.is-peek { max-height: none; padding-block: 0.7rem; animation: none; }
-  .stage[data-view] .detail__art { float: left; width: 3.25rem; height: 3.25rem; margin: 0 0.8rem 0.4rem 0; }
-  .stage[data-view] .is-peek .detail__art { margin-bottom: 0; }
-  .is-peek .detail__body > :not(.detail__kicker, .detail__title, .detail__listen) { display: none; }
-  .is-peek .detail__title {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
 }
 /* Too little height for a sky: the page scrolls rather than squeezing it. */
 @media (max-width: 44rem) {
@@ -1680,13 +1533,7 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .is-beside .start__ask { left: var(--pad); transform: translateY(-50%); width: 38%; }
 .is-beside .sky { left: 42%; }
 @media (pointer: coarse) {
-  .listen { padding: 0.75rem 0.9rem; }
-  .route__stop { padding: 0.8rem 0; }
   .stage[data-view] .explore__btn,
-  .stage[data-view] .near,
-  .stage[data-view] .tag-toggle,
-  .stage[data-view] .trail__step--home { min-height: 2.75rem; }
-  .stage[data-view] .listen,
   .app:has(.stage[data-view]) .caption__link { min-height: 2.75rem; }
   .stage[data-view] .finder__input { min-height: 2.75rem; font-size: 1rem; }
 }
@@ -1708,7 +1555,6 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
   .legend:has(.legend__body:not([hidden])) { width: min(15rem, 70vw); }
   .legend:has(.legend__body:not([hidden])) .legend__toggle { width: 100%; }
   .notice { bottom: calc(var(--pad) + 3.6rem); }
-
   /* The whole sentence is in the note on how the map works. */
   .caption__scope { display: none; }
   .app:has(.stage[data-view]) .caption__scope { display: block; }
@@ -1721,4 +1567,97 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 /* Pinching does what these do. */
 @media (pointer: coarse) and (max-width: 44rem) {
   #zoom-in, #zoom-out { display: none; }
+}
+
+/* ---------- the poster ----------
+   What sets this look apart from plain furniture, all in one place. */
+body, .period, .nav, .caption, .quiet, .zoom__btn--wide, .detail__temporal-head, .timeline__year, .period--timeline, .detail__tag, .near__badge, .veil__retry { letter-spacing: 0; }
+.nav { font-size: 0.95rem; }
+.brand { font-weight: 700; }
+.brand__page { color: var(--text); }
+.brand__name, .brand__sep { font-weight: 400; color: var(--text-dim); }
+a:hover, .caption__link:hover, .start__try button:hover, .veil__retry:hover, .import__btn:hover { color: var(--text-dim); }
+.caption__link { text-decoration-color: currentColor; }
+.period, .zoom__btn, .legend__toggle, .legend__btn, .explore__btn, .near, .frontier-item, .timeline__frame, .timeline__btn, .timeline__exit { font-size: 0.95rem; }
+.period, .period--timeline { color: var(--text); }
+.period--timeline { border-left: 0; margin-left: auto; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+.period--timeline[aria-pressed="true"] { background: var(--accent); text-decoration: none; }
+.timeline__year, .timeline__exit, .explore__btn--exit { color: var(--text); }
+.timeline__frame[aria-pressed="true"] { background: var(--accent); }
+.legend__dot, .detail__swatch, .cluster__swatch { width: 0.85rem; height: 0.85rem; }
+
+.detail__title, .cluster__title, .start__h, .import__h, .about__h, .sky__title { font-family: var(--title); font-weight: 900; font-size: 2.7rem; line-height: 1.05; letter-spacing: 0; }
+.detail__plays { font-size: 1rem; margin-top: 0.15rem; }
+.detail__kicker { font-size: 1rem; color: var(--text); margin: 0.4rem 0 0; }
+/* Not something to press, so not drawn like a button. */
+.detail__tags:has(.detail__tag) { gap: 0 0.35em; }
+.detail__tag { padding: 0; border: 0; font-size: 0.95rem; color: var(--text-dim); }
+.detail__tag:not(:last-child)::after { content: ","; }
+.detail__links { font-size: 0.95rem; }
+.detail__links a { text-decoration: underline; text-decoration-thickness: 1px; }
+.detail__near-head, .cluster__head, .about__dl dt { font-size: 1.05rem; font-weight: 700; color: var(--text); }
+.detail__why, .cluster__why, .legend__note { font-size: 0.88rem; }
+/* The bar says it; the number beside it has no unit anybody knows. */
+.near__score { display: none; }
+.near__bar { flex-basis: 4.5rem; height: 6px; border-radius: 0; background: var(--hover); }
+.near__fill { border-radius: 0; }
+.near { padding-inline: 0; }
+.near:hover { background: none; text-decoration: underline; }
+.near__badge { font-size: 0.85rem; text-transform: none; }
+.near--new { border-left: 0; }
+.cluster__kicker { font-size: 0.95rem; color: var(--text-dim); }
+.detail__explore { font-size: 1rem; font-weight: 700; padding: 0.7rem; }
+.caption { font-size: 0.92rem; }
+.caption__go { font-weight: 700; font-size: 0.95rem !important; }
+.caption__go--alt { box-shadow: none; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+.veil__pulse { border: 0; background: var(--text); }
+.star { font-size: 0.95rem; color: var(--text); }
+.star__disc { background: var(--c); border: 0; }
+.star--lead { font-size: 1.05rem; font-weight: 700; color: var(--text); }
+.sky__lines ellipse, .sky__orbit { stroke: var(--border); border-color: var(--border); }
+.import__steps > li::before { font-weight: 700; color: var(--text); border: 0; font-size: 1.3rem; place-items: start; }
+.import__pick { font-weight: 700; }
+
+.legend, .finder__results { border-radius: var(--radius); }
+.legend__btn, .finder__result, .near, .frontier-item, .tag-toggle, .cluster__core-btn, .detail__close { border-radius: 0; }
+.tag-toggle, .cluster__core-btn, .frontier-item { font-size: 0.95rem; }
+.cluster__step { border-color: var(--border-strong); font-size: 1rem; }
+.frontier-item { border: 0; padding-inline: 0; }
+
+:root :is(.site-header, .caption) { background: #000; color: #fff; border: 0; --text: #fff; --text-dim: #fff; --text-faint: #d6d6d6; --accent: #fff; --accent-strong: #ddd; --on-accent: #000; }
+:root .brand__page { font: 900 1.7rem/1 var(--title); }
+:root .caption__go--alt { background: none; color: #fff; }
+:root .caption__go:not(.caption__go--alt) { background: #fff; color: #000; }
+:root :is(.finder__input, .zoom__btn, .legend, .periods, .detail, .cluster, .explore__bar) { border: 0; }
+:root :is(.detail, .cluster, .explore__bar, .finder__results, .notice) { border: 0; border-top: 8px solid var(--tone, #000); }
+:root :is(.legend) { background: #000; --text: #fff; --text-dim: #fff; --text-faint: #d6d6d6; --hover: #333; }
+:root .finder__input { font-weight: 600; }
+:root :is(.start__ask, .finder--explore) .finder__input { border: 2px solid #000; }
+
+:root .zoom { gap: 0; }
+:root .detail__art { border: 0; border-radius: 0; width: 6rem; height: 6rem; }
+:root .star--lead .star__name { font: 900 1.5rem/0.95 var(--title); }
+
+@media (max-width: 44rem) {
+  .controls .periods { padding: 0; }
+  .period { flex: 1 1 auto; padding-inline: 0.2rem; }
+  .caption__go { flex: 1 1 8rem; }
+  /* Against the edges, so that nothing floats over the map. */
+  :root .controls { inset: 0; background: none; gap: 0; align-items: flex-start; }
+  :root .controls .finder { flex: 1 1 auto; }
+  :root :is(.finder__input, .zoom__btn) { height: 3rem; }
+  :root :is(#detail, .cluster) { left: 0; right: 0; bottom: 0; }
+  :root .legend { left: 0; bottom: 3rem; }
+  :root .period { min-height: 3rem; }
+  :root .zoom__btn { background: #000; color: #fff; border-left: 1px solid #555; }
+  :root .periods { background: #fff; }
+}
+@media (max-width: 44rem) {
+  :root .start__h { font-size: 2.15rem; }
+}
+
+@media (min-width: 44.01rem) {
+  :root .controls .finder__input { border: 2px solid #000; }
+  :root .legend { left: 0; bottom: 0; }
 }

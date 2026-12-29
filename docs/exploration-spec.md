@@ -194,6 +194,25 @@ reflects Last.fm similarity to it.
 System. It is visually larger or otherwise more prominent than surrounding
 nodes.
 
+**The page as built (December 2026).** The System is a page of buttons
+(`src/scripts/focus.ts`) and no longer a canvas. Where it differs from the
+requirements below, this is what holds:
+
+- The screen is cut into slices of colour, one for each of nine families of
+  styles (`familyOf` in `src/lib/sky.ts`), with the artist in the middle. A
+  slice's share follows how many artists are in it, and a colour always means
+  the same family. This replaces the arcs and wedges of EXP-REQ-10a.
+- Within its slice, the closer an artist is to the middle, the more alike. They
+  are then moved apart until no name covers another (EXP-REQ-10b), so distance
+  is an order and not a measure. There are no orbit rings.
+- A "+" marks an artist who is new to the listener. Played ones have no mark.
+- Pressing a slice's name shows that family alone and pulls in more of it, as
+  EXP-REQ-9a describes. "Show every style" or Escape brings the others back.
+- The twelve closest are shown on a phone, fewer on a very small one. The rest
+  are reached by opening their family.
+- Plays, rank, styles and where to listen are in the foot of the page, which
+  replaces the detail panel, the breadcrumb and the zoom buttons.
+
 **EXP-REQ-9 — Neighbour set.** The System uses the focused artist's
 `artist.getSimilar` results. A normal System should contain approximately
 12–18 neighbouring artists, deliberately containing both Galaxy artists,

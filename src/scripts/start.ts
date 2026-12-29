@@ -274,23 +274,13 @@ export function showStart(host: StartHost): Start {
     // Bigger letters need bigger places.
     const rem = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     const tall = Math.min(118 * rem, H / 3 - 4);
-    const radius = Math.max(9, Math.min(25, tall * 0.21));
+    const radius = Math.max(9, Math.min(34, tall * 0.29));
     SKY.forEach((family, f) => {
       const button = star(family.name, family.color, radius, true);
       button.classList.add("star--family");
       button.style.width = `${Math.min(112 * rem, W / 3)}px`;
       button.style.minHeight = `${tall}px`;
       button.setAttribute("aria-label", `${family.name}, ${family.genres.length} genres`);
-      for (let i = 0; i < 4; i++) {
-        const angle = 2.75 + i * 1.12 + (f % 3) * 0.16;
-        const r = 3.5 + ((i * 7 + f) % 3);
-        const moon = document.createElement("span");
-        moon.className = "star__moon";
-        moon.style.width = moon.style.height = `${2 * r}px`;
-        moon.style.left = `${radius - 1.4 + Math.cos(angle) * (radius + 13) - r}px`;
-        moon.style.top = `${radius - 1.4 + Math.sin(angle) * (radius + 9) - r}px`;
-        button.firstElementChild!.append(moon);
-      }
       button.addEventListener("click", () => {
         open = f;
         draw();
@@ -311,7 +301,7 @@ export function showStart(host: StartHost): Start {
     const up = document.createElement("button");
     up.type = "button";
     up.className = "explore__btn sky__up";
-    up.textContent = "← All genres";
+    up.textContent = "All genres";
     up.addEventListener("click", () => closeFamily());
     const orbit = document.createElement("div");
     orbit.className = "sky__orbit";

@@ -32,8 +32,8 @@ questions was resolved to.
 ## Stack
 
 - **[Astro](https://astro.build/)** (static output) + **TypeScript**, plain
-  CSS with design tokens — the same stack as the personal site, with a light
-  look of its own.
+  CSS with design tokens — the same stack as the personal site, with a look
+  of its own: a printed poster, in flat vivid colours and black.
 - The map itself is a single **canvas 2D** surface (`src/scripts/map.ts`).
   No charting or graph library: at three hundred bubbles the whole frame is a
   few hundred arcs, and drawing it by hand keeps the bundle small
@@ -54,8 +54,8 @@ src/
 │   ├── artists.ts         # ListenBrainz and MusicBrainz: pooled, batched, cached
 │   ├── genres.ts          # genres and their artists, and finding one by name
 │   ├── shelf.ts           # similar artists that ship with the page
-│   ├── sky.ts             # which genres the start screen offers, in which colour
-│   ├── look.ts            # the colours and typeface the canvases are painted with
+│   ├── sky.ts             # families of styles: their genres and their colours
+│   ├── look.ts            # the colours and typefaces the map is painted with
 │   ├── names.ts           # when two spellings are the same artist
 │   ├── cache.ts           # IndexedDB store, one lifetime per kind of entry
 │   ├── layout.ts          # MDS seed, force simulation (steppable), clustering
@@ -63,7 +63,7 @@ src/
 │   ├── viewstate.ts       # what the URL means (library · period · year)
 │   ├── history.ts         # play dates → calendar frames
 │   ├── temporal.ts        # temporal universe, per-year state, derived facts
-│   ├── explore.ts         # galaxy vs frontier, systems, trails, placement
+│   ├── explore.ts         # galaxy vs frontier, systems and trails
 │   ├── labels.ts          # which names fit on the canvas without colliding
 │   └── build.ts           # orchestrates a live build, emitting as it goes
 ├── layouts/BaseLayout.astro
@@ -73,11 +73,12 @@ src/
 │   ├── map.ts             # rendering, interaction, and which view is on screen
 │   ├── timeline.ts        # the temporal controller (loaded only on demand)
 │   ├── explorer.ts        # System View: travelling outward (also on demand)
+│   ├── focus.ts           # the page of one artist, in slices of colour
 │   ├── start.ts           # the genres to start exploring from (also on demand)
 │   ├── importer.ts        # the dialog a history comes in and goes out by
 │   ├── finder.ts          # the search box both of them use
 │   └── panel.ts           # rewriting a panel without losing the reader's place
-└── styles/global.css
+└── styles/                # global.css, and focus.css for the page of one artist
 
 scripts/build-example.ts   # makes public/example.json
 scripts/build-genres.ts    # makes public/genres.json and genres-more.json
