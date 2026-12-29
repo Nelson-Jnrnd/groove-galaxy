@@ -16,15 +16,15 @@ export interface Constellation {
 
 /** Neighbours in this list are neighbours in the sky. */
 export const SKY: Constellation[] = [
-  { name: "metal & punk", color: "#f58148", genres: ["heavy metal", "punk", "metalcore", "black metal", "death metal", "grunge"] },
-  { name: "rock", color: "#f2b632", genres: ["rock", "indie rock", "alternative rock", "psychedelic rock", "post-punk", "progressive rock", "shoegaze"] },
-  { name: "pop", color: "#f27c9c", genres: ["pop", "synth-pop", "indie pop", "dream pop", "k-pop", "city pop"] },
-  { name: "electronic", color: "#529cf2", genres: ["electronic", "house", "techno", "drum and bass", "french house", "dubstep", "synthwave"] },
-  { name: "ambient & classical", color: "#38c4c6", genres: ["ambient", "classical", "modern classical", "post-rock", "trip hop"] },
-  { name: "jazz & latin", color: "#3dbd84", genres: ["jazz", "blues", "bossa nova", "jazz fusion", "salsa"] },
-  { name: "soul & funk", color: "#d8c59a", genres: ["soul", "funk", "contemporary r&b", "disco"] },
-  { name: "hip hop", color: "#a486f2", genres: ["hip hop", "trap", "french rap", "reggaeton"] },
-  { name: "folk & world", color: "#a0cc4c", genres: ["folk", "reggae", "country", "afrobeat", "chanson française", "indie folk", "dub"] },
+  { name: "metal & punk", color: "#e0601c", genres: ["heavy metal", "punk", "metalcore", "black metal", "death metal", "grunge"] },
+  { name: "rock", color: "#d98a00", genres: ["rock", "indie rock", "alternative rock", "psychedelic rock", "post-punk", "progressive rock", "shoegaze"] },
+  { name: "pop", color: "#dd3f73", genres: ["pop", "synth-pop", "indie pop", "dream pop", "k-pop", "city pop"] },
+  { name: "electronic", color: "#2b6fe0", genres: ["electronic", "house", "techno", "drum and bass", "french house", "dubstep", "synthwave"] },
+  { name: "ambient & classical", color: "#0b8f98", genres: ["ambient", "classical", "modern classical", "post-rock", "trip hop"] },
+  { name: "jazz & latin", color: "#12915b", genres: ["jazz", "blues", "bossa nova", "jazz fusion", "salsa"] },
+  { name: "soul & funk", color: "#8c7440", genres: ["soul", "funk", "contemporary r&b", "disco"] },
+  { name: "hip hop", color: "#7a4fd8", genres: ["hip hop", "trap", "french rap", "reggaeton"] },
+  { name: "folk & world", color: "#5f8f14", genres: ["folk", "reggae", "country", "afrobeat", "chanson française", "indie folk", "dub"] },
 ];
 
 /** A stable hue for any style: the same one, the same hue, always. */
@@ -54,4 +54,4 @@ export const genreHue = (genre: string) => FAMILY_HUES.get(genre) ?? hueOf(genre
 /** The colour a genre is drawn in when it is a place of its own. */
 export const genreColor = (genre: Pick<Genre, "name">) =>
   SKY.find((c) => c.genres.includes(genre.name))?.color ??
-  `hsl(${hueOf(genre.name).toFixed(0)}, 70%, 65%)`;
+  `hsl(${hueOf(genre.name).toFixed(0)}, 60%, 42%)`;

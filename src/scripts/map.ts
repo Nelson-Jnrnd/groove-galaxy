@@ -20,6 +20,21 @@
  * left the same way as the others.
  */
 import {
+  ACCENT,
+  FONT,
+  FRESH,
+  GROUND,
+  HALO,
+  INK,
+  PANEL,
+  SOFT,
+  UNCLUSTERED,
+  freshA,
+  inkA,
+  plateColor,
+  zoneColor,
+} from "../lib/look.ts";
+import {
   build,
   EmptyHistoryError,
   norm,
@@ -69,7 +84,6 @@ import { isNarrow, keyIsTaken, rewriteInPlace, showCover } from "./panel.ts";
 
 /* ─── Constants ──────────────────────────────────────────────────────── */
 
-const UNCLUSTERED = "#6d6a62";
 /** Screen radius (px) a bubble must reach before its name is drawn. */
 const LABEL_AT = 15;
 /**
@@ -80,12 +94,23 @@ const LANDMARKS = 30;
 const LANDMARK_AT = 6;
 /** How many of an artist's strongest ties are drawn while nobody is picked. */
 const RESTING_LINKS = 2;
+/**
+ * Bubbles are drawn this much bigger than the layout measures them. It leaves
+ * room between them, and this is what that room is spent on.
+ */
+const SWELL = 1.15;
+/** What a bubble casts on the ground under it. */
+const SHADOW = "rgba(30, 41, 70, 0.14)";
+/** How far a group's ground reaches past its bubbles, in world units. */
+const ZONE_REACH = 37;
+/** Two bubbles with less than this between them stand on one piece of ground. */
+const ZONE_GAP = 92;
 /** Zoomed in this far past the overview, the groups' names have gone. */
 const GROUP_NAMES_UNTIL = 2.6;
 /** Room above and below a group's name, on the plate it is written on. */
 const PLATE = 4;
 /** …and before its artwork is worth drawing rather than a flat disc. */
-const ART_AT = 10;
+const ART_AT = 6;
 /**
  * Only covers that can be seen are fetched: they come from the Internet
  * Archive, which is a library and not a picture service, and a few at a time
@@ -1532,6 +1557,12 @@ function boot(
     if (!rafId) rafId = requestAnimationFrame(frame);
   };
 
+  // Names measured before the typeface arrived have the wrong width.
+  document.fonts?.addEventListener("loadingdone", () => {
+    widths.clear();
+    draw();
+  }, { signal });
+
   /** The view moved, so what's worth fetching first has changed. */
   const reprioritise = () => {
     queueOrderStale = true;
@@ -1571,7 +1602,7 @@ function boot(
 
   /** Whether a cover for this artist would be seen right now. */
   function wantsArt(a: Artist) {
-    const r = a.r * view.scale;
+    const r = a.r * SWELL * view.scale;
     const x = toScreenX(a.x);
     const y = toScreenY(a.y);
     return r >= ART_AT && x + r > 0 && x - r < width && y + r > 0 && y - r < height;
@@ -1642,7 +1673,7 @@ function boot(
   }
 
   function render() {
-    ctx.fillStyle = "#141413";
+    ctx.fillStyle = GROUND;
     ctx.fillRect(0, 0, width, height);
 
     const highlight = selected || hovered || focused;
@@ -1651,6 +1682,8 @@ function boot(
       linked.add(highlight.id);
       for (const s of highlight.similar) linked.add(s.id);
     }
+
+    drawZones(Boolean(highlight));
 
     // At rest, each artist's closest ties inside its own group: enough to see
     // what holds the group together, without turning the map into a hairball.
@@ -1663,7 +1696,7 @@ function boot(
       for (const s of highlight.similar) {
         const other = byId.get(s.id);
         if (!other || other.r <= 0 || (other.alpha ?? 1) <= 0.12) continue;
-        ctx.strokeStyle = `rgba(236, 233, 225, ${0.22 + s.score * 0.5})`;
+        ctx.strokeStyle = inkA(0.22 + s.score * 0.5);
         ctx.beginPath();
         ctx.moveTo(toScreenX(highlight.x), toScreenY(highlight.y));
         ctx.lineTo(toScreenX(other.x), toScreenY(other.y));
@@ -1679,7 +1712,7 @@ function boot(
       for (const link of showLinks.candidate.links) {
         const member = byId.get(link.artistId);
         if (!member) continue;
-        ctx.strokeStyle = `rgba(236, 233, 225, ${0.12 + link.match * 0.4})`;
+        ctx.strokeStyle = inkA(0.12 + link.match * 0.4);
         ctx.beginPath();
         ctx.moveTo(toScreenX(showLinks.x), toScreenY(showLinks.y));
         ctx.lineTo(toScreenX(member.x), toScreenY(member.y));
@@ -1697,7 +1730,7 @@ function boot(
       // radius: nothing to draw, and nothing to trip over (TE-REQ-10).
       const own = a.alpha ?? 1;
       if (a.r <= 0 || own <= 0.01) continue;
-      const r = a.r * view.scale;
+      const r = a.r * SWELL * view.scale;
       const sx = toScreenX(a.x);
       const sy = toScreenY(a.y);
       if (sx + r < -40 || sx - r > width + 40) continue;
@@ -1714,6 +1747,13 @@ function boot(
 
       const color = colorOf(a);
       ctx.globalAlpha = alpha;
+
+      if (r > 5) {
+        ctx.beginPath();
+        ctx.arc(sx, sy + r * 0.09 + 1, r * 1.05, 0, Math.PI * 2);
+        ctx.fillStyle = SHADOW;
+        ctx.fill();
+      }
 
       if (r >= ART_AT && !saveData) enqueue(a);
       const img = images.get(a.id);
@@ -1735,15 +1775,15 @@ function boot(
       // that is what keeps 300 different covers reading as one map.
       const emphasised = a === selected || a === hovered || a === focused;
       if (emphasised || (img && r >= ART_AT)) {
-        ctx.lineWidth = emphasised ? 3 : clamp(r * 0.11, 1.75, 4);
-        ctx.strokeStyle = emphasised ? "#ece9e1" : color;
+        ctx.lineWidth = emphasised ? 3 : clamp(r * 0.09, 1.5, 3.5);
+        ctx.strokeStyle = emphasised ? INK : color;
         ctx.stroke();
       }
 
       if (a === focused && a !== selected) {
         ctx.beginPath();
         ctx.arc(sx, sy, r + 5, 0, Math.PI * 2);
-        ctx.strokeStyle = "#5fa877";
+        ctx.strokeStyle = FRESH;
         ctx.lineWidth = 2;
         ctx.stroke();
       }
@@ -1778,7 +1818,7 @@ function boot(
     }
     const boxes = labels.map((label): Written => {
       const size = clamp(label.r * 0.34, 12, 16);
-      const font = `${label.emphasised ? 600 : 500} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+      const font = `${label.emphasised ? 700 : 600} ${size.toFixed(1)}px ${FONT}`;
       const text = label.emphasised && width > 800 ? label.name : shorten(label.name);
       const wide = textWidth(text, font);
       return {
@@ -1805,23 +1845,20 @@ function boot(
       ctx.globalAlpha = label.alpha;
       ctx.font = font;
       if (group) {
-        // On a plate, because the bubbles under it have the same colour.
+        // On a plate, because what is under it has the same colour.
         ctx.beginPath();
         ctx.roundRect(x - wide / 2, y, wide, tall, tall / 2);
-        ctx.fillStyle = "rgba(20, 20, 19, 0.9)";
+        ctx.fillStyle = plateColor(group.color);
         ctx.fill();
-        ctx.lineWidth = 1.5;
-        ctx.strokeStyle = group.color;
-        ctx.stroke();
-        ctx.fillStyle = group.color;
+        ctx.fillStyle = PANEL;
         ctx.fillText(text, x, y + PLATE);
         continue;
       }
       ctx.lineWidth = 3.5;
       ctx.lineJoin = "round";
-      ctx.strokeStyle = "rgba(20, 20, 19, 0.9)";
+      ctx.strokeStyle = HALO;
       ctx.strokeText(text, x, y);
-      ctx.fillStyle = "#ece9e1";
+      ctx.fillStyle = INK;
       ctx.fillText(text, x, y);
     }
     ctx.globalAlpha = 1;
@@ -1834,7 +1871,7 @@ function boot(
       const alpha = clamp((GROUP_NAMES_UNTIL - zoomed) / 0.6, 0, 1) * (aside ? 0.35 : 1);
       if (alpha <= 0.02) return [];
       const size = clamp(Math.min(width, height) * 0.024, 15, 19);
-      const font = `600 ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+      const font = `700 ${size.toFixed(1)}px ${FONT}`;
       return clusters.flatMap((c): Written[] => {
         // Weighted by size, so that the name sits where the group is thickest
         // and follows the listening in the timeline.
@@ -1870,6 +1907,39 @@ function boot(
     }
   }
 
+  /**
+   * The ground each group stands on, in its own colour: its bubbles, grown
+   * until neighbours touch, so that where a group ends can be seen from afar.
+   */
+  function drawZones(aside: boolean) {
+    ctx.lineCap = "round";
+    for (const c of clusters) {
+      const own = artists.filter((a) => a.cluster === c.id && a.r > 0 && (a.alpha ?? 1) > 0.05);
+      const back = matches || (focusCluster && focusCluster.id !== c.id);
+      // Opaque, so that the pieces it is made of don't show where they overlap.
+      ctx.fillStyle = ctx.strokeStyle = zoneColor(c.color, back ? 0.3 : aside ? 0.6 : 1);
+      ctx.beginPath();
+      for (const a of own) {
+        const r = (a.r + ZONE_REACH) * view.scale;
+        ctx.moveTo(toScreenX(a.x) + r, toScreenY(a.y));
+        ctx.arc(toScreenX(a.x), toScreenY(a.y), r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      for (let i = 0; i < own.length; i++) {
+        for (let j = i + 1; j < own.length; j++) {
+          const [a, b] = [own[i], own[j]];
+          if (Math.hypot(a.x - b.x, a.y - b.y) > a.r + b.r + ZONE_GAP) continue;
+          ctx.lineWidth = (Math.min(a.r, b.r) * 2 + ZONE_REACH * 1.3) * view.scale;
+          ctx.beginPath();
+          ctx.moveTo(toScreenX(a.x), toScreenY(a.y));
+          ctx.lineTo(toScreenX(b.x), toScreenY(b.y));
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.lineCap = "butt";
+  }
+
   function drawRestingLinks(strength: number) {
     ctx.lineWidth = 1.25;
     for (const a of artists) {
@@ -1885,7 +1955,7 @@ function boot(
           .slice(0, RESTING_LINKS)
           .some((o) => o.id === a.id);
         if (other.r <= 0 || (mutual && other.id < a.id)) continue;
-        let alpha = 0.42 * strength * Math.min(a.alpha ?? 1, other.alpha ?? 1);
+        let alpha = 0.45 * strength * Math.min(a.alpha ?? 1, other.alpha ?? 1);
         if (focusCluster && a.cluster !== focusCluster.id) alpha *= DIMMED;
         if (matches) alpha *= 0.3;
         ctx.globalAlpha = alpha;
@@ -1948,12 +2018,12 @@ function boot(
         ctx.drawImage(img, sx - r, sy - r, r * 2, r * 2);
         // Desaturating wash: known territory is in colour, this is not.
         ctx.globalAlpha = (emphasised ? 1 : 0.82) * 0.45;
-        ctx.fillStyle = "#1a1a18";
+        ctx.fillStyle = PANEL;
         ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
         ctx.restore();
         ctx.globalAlpha = emphasised ? 1 : 0.82;
       } else {
-        ctx.fillStyle = "rgba(236, 233, 225, 0.08)";
+        ctx.fillStyle = inkA(0.08);
         ctx.fill();
       }
 
@@ -1962,10 +2032,10 @@ function boot(
       ctx.setLineDash(visited ? [] : [4, 3]);
       ctx.lineWidth = emphasised ? 2.2 : 1.4;
       ctx.strokeStyle = emphasised
-        ? "#ece9e1"
+        ? INK
         : visited
-          ? "rgba(95, 168, 119, 0.85)"
-          : "rgba(236, 233, 225, 0.55)";
+          ? freshA(0.85)
+          : inkA(0.55);
       ctx.stroke();
       ctx.setLineDash([]);
 
@@ -1974,8 +2044,8 @@ function boot(
       ctx.beginPath();
       ctx.arc(sx, sy, r + 4, 0, Math.PI * 2);
       ctx.strokeStyle = emphasised
-        ? "rgba(236, 233, 225, 0.35)"
-        : "rgba(236, 233, 225, 0.13)";
+        ? inkA(0.35)
+        : inkA(0.13);
       ctx.lineWidth = 1;
       ctx.stroke();
 
@@ -2030,10 +2100,11 @@ function boot(
       const dx = wx - a.x;
       const dy = wy - a.y;
       // Keep small bubbles tappable even when zoomed out (REQ-21).
-      const grab = Math.max(a.r, 9 / view.scale);
+      const r = a.r * SWELL;
+      const grab = Math.max(r, 9 / view.scale);
       const d = Math.hypot(dx, dy);
-      if (d <= grab && d - a.r < bestDepth) {
-        bestDepth = d - a.r;
+      if (d <= grab && d - r < bestDepth) {
+        bestDepth = d - r;
         best = a;
       }
     }
@@ -2313,15 +2384,15 @@ function boot(
       } finally {
         ({ ctx, images, frontierImages } = live);
       }
-      pen.fillStyle = "#1a1a18";
+      pen.fillStyle = PANEL;
       pen.fillRect(0, height, width, footer);
-      pen.font = `400 13px "IBM Plex Sans", system-ui, sans-serif`;
+      pen.font = `400 13px ${FONT}`;
       pen.textBaseline = "middle";
       pen.textAlign = "left";
-      pen.fillStyle = "#a8a59b";
+      pen.fillStyle = SOFT;
       pen.fillText(options.imageCaption?.() ?? meta.title, 14, height + footer / 2);
       pen.textAlign = "right";
-      pen.fillStyle = "#e3b23c";
+      pen.fillStyle = ACCENT;
       pen.fillText("Groove Galaxy", width - 14, height + footer / 2);
 
       const blob = await new Promise<Blob | null>((done) => copy.toBlob(done, "image/png"));
@@ -3530,7 +3601,7 @@ function boot(
       const key = norm(name);
       const a = artists.find((x) => norm(x.name) === key);
       if (!a) return null;
-      return { x: toScreenX(a.x), y: toScreenY(a.y), r: a.r * view.scale };
+      return { x: toScreenX(a.x), y: toScreenY(a.y), r: a.r * SWELL * view.scale };
     },
 
     /**

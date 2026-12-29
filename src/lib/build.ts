@@ -10,6 +10,7 @@
  *   3. groups are found once the graph is whole;
  *   4. tags and cover art arrive afterwards, enriching a map already in use.
  */
+import { PALETTE } from "./look.ts";
 import * as api from "./artists.ts";
 import { norm } from "./names.ts";
 import { adjacency, louvain, type Edge, type Neighbour } from "./layout.ts";
@@ -85,12 +86,6 @@ const MIN_LABEL_SHARE = 0.4;
  * back to the group's own artists instead.
  */
 const MIN_QUALIFIED_SHARE = 0.2;
-
-/** Clear on the off-black ground, neighbours far apart, assigned by group size (OQ-8). */
-export const PALETTE = [
-  "#f2b632", "#3dbd84", "#529cf2", "#f27c9c", "#a486f2", "#f58148",
-  "#38c4c6", "#d8c59a", "#a0cc4c", "#e8605c", "#86b6e8", "#d49be6",
-];
 
 /**
  * REQ-5 / OQ-7 — radius from play count, logarithmically. Play counts run

@@ -32,8 +32,8 @@ questions was resolved to.
 ## Stack
 
 - **[Astro](https://astro.build/)** (static output) + **TypeScript**, plain
-  CSS with design tokens — the same stack and the same visual language as the
-  personal site.
+  CSS with design tokens — the same stack as the personal site, with a light
+  look of its own.
 - The map itself is a single **canvas 2D** surface (`src/scripts/map.ts`).
   No charting or graph library: at three hundred bubbles the whole frame is a
   few hundred arcs, and drawing it by hand keeps the bundle small
@@ -55,6 +55,7 @@ src/
 │   ├── genres.ts          # genres and their artists, and finding one by name
 │   ├── shelf.ts           # similar artists that ship with the page
 │   ├── sky.ts             # which genres the start screen offers, in which colour
+│   ├── look.ts            # the colours and typeface the canvases are painted with
 │   ├── names.ts           # when two spellings are the same artist
 │   ├── cache.ts           # IndexedDB store, one lifetime per kind of entry
 │   ├── layout.ts          # MDS seed, force simulation (steppable), clustering

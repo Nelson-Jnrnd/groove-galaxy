@@ -36,6 +36,19 @@
  * choosing it goes there. So a style's label opens that genre, played and
  * new mean nothing, and the only mark a node carries is having been visited.
  */
+import {
+  ACCENT,
+  FONT,
+  FRESH,
+  GROUND,
+  HALO,
+  INK,
+  PANEL,
+  SOFT,
+  UNCLUSTERED,
+  freshA,
+  inkA,
+} from "../lib/look.ts";
 import { norm, type Artist, type Cluster } from "../lib/build.ts";
 import {
   allocateTagArcs,
@@ -146,12 +159,8 @@ const WEDGE_GAP = 0.05;
  * in"), so this is well past a normal System's own neighbour cap.
  */
 const FOCUS_LIMIT = 40;
-const UNCLUSTERED = "#6d6a62";
-/** The one colour "new to you" gets — a border and a small top-right badge. */
-const GREEN = "#5fa877";
 /** Every node, when there is no played and new to tell apart. */
-const PLAIN = "rgba(236, 233, 225, 0.62)";
-const greenA = (a: number) => `rgba(95, 168, 119, ${a})`;
+const PLAIN = inkA(0.62);
 
 const $ = <T extends HTMLElement>(id: string): T | null =>
   document.getElementById(id) as T | null;
@@ -230,7 +239,7 @@ function shrinkForGap(start: number, end: number): [number, number] {
   return [start + inset, end - inset];
 }
 
-const TAG_FONT = `500 11px "IBM Plex Sans", system-ui, sans-serif`;
+const TAG_FONT = `600 11px ${FONT}`;
 /** Radial gap between wrapped lines of a tag label. */
 const ARC_LINE_GAP = 15;
 
@@ -287,7 +296,7 @@ function drawArcText(
   hue: number,
   active = false,
 ) {
-  ctx.font = active ? `700 11px "IBM Plex Sans", system-ui, sans-serif` : TAG_FONT;
+  ctx.font = active ? `700 11px ${FONT}` : TAG_FONT;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   const flip = Math.sin(midAngle) > 0;
@@ -311,11 +320,11 @@ function drawArcText(
       ctx.translate(cx + Math.cos(angle) * radius, cy + Math.sin(angle) * radius);
       ctx.rotate(angle + (rotSign * Math.PI) / 2);
       ctx.lineWidth = 2.5;
-      ctx.strokeStyle = "rgba(20, 20, 19, 0.85)";
+      ctx.strokeStyle = HALO;
       ctx.strokeText(chars[i], 0, 0);
       ctx.fillStyle = active
-        ? `hsla(${hue}, 75%, 90%, 1)`
-        : `hsla(${hue}, 70%, 82%, 0.95)`;
+        ? INK
+        : `hsl(${hue}, 65%, 28%)`;
       ctx.fillText(chars[i], 0, 0);
       ctx.restore();
       angle += sweep * half;
@@ -356,7 +365,7 @@ export function artistRow(
   return {
     name: fold(name).includes(fold(typed)) ? name : readable(name),
     note: "artist",
-    color: "#a8a59b",
+    color: SOFT,
     run: () => go({ kind: "artist", name, id }),
   };
 }
@@ -742,7 +751,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
 
   function render() {
     if (!ctx) return;
-    ctx.fillStyle = "#141413";
+    ctx.fillStyle = GROUND;
     ctx.fillRect(0, 0, width, height);
     if (!anchorPlaced) return;
 
@@ -782,7 +791,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.moveTo(cx, cy);
       ctx.arc(cx, cy, wedgeOuter, fillStart, fillEnd);
       ctx.closePath();
-      ctx.fillStyle = `hsla(${hue}, 50%, 60%, ${(active ? 0.24 : 0.13) * w.alpha})`;
+      ctx.fillStyle = `hsla(${hue}, 70%, 50%, ${(active ? 0.26 : 0.15) * w.alpha})`;
       ctx.fill();
 
       // Never wider than the wedge itself, with a floor so a razor-thin
@@ -831,7 +840,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       // artists would make a gramophone record of it.
       for (const radius of [INNER, (INNER + OUTER) / 2, OUTER]) {
         ctx.beginPath();
-        ctx.strokeStyle = "rgba(236, 233, 225, 0.12)";
+        ctx.strokeStyle = inkA(0.12);
         ctx.lineWidth = 1;
         ctx.arc(cx, cy, radius * view.scale, 0, Math.PI * 2);
         ctx.stroke();
@@ -846,7 +855,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       const known = p.node.status === "galaxy";
       const alpha = (focusOn ? 0.55 : known ? 0.14 : 0.18) * (p.fresh ? t : 1);
       ctx.beginPath();
-      ctx.strokeStyle = known || discovery ? `rgba(236, 233, 225, ${alpha})` : greenA(alpha);
+      ctx.strokeStyle = known || discovery ? inkA(alpha) : freshA(alpha);
       ctx.lineWidth = focusOn ? 1.6 : 1;
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.stroke();
@@ -884,9 +893,9 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.globalAlpha = label.alpha;
       ctx.font = label.font;
       ctx.lineWidth = 3;
-      ctx.strokeStyle = "rgba(20, 20, 19, 0.85)";
+      ctx.strokeStyle = HALO;
       ctx.strokeText(label.text, label.x, label.y);
-      ctx.fillStyle = label.always ? "#ece9e1" : "rgba(236, 233, 225, 0.92)";
+      ctx.fillStyle = label.always ? INK : inkA(0.92);
       ctx.fillText(label.text, label.x, label.y);
     }
     ctx.globalAlpha = 1;
@@ -959,15 +968,15 @@ export function startExplorer(host: ExplorerHost): Explorer {
     const known = p.node.status === "galaxy";
     // With nobody's listening behind it, the colour is that of the slice.
     const colour = !discovery
-      ? known ? UNCLUSTERED : GREEN
-      : isAnchor || !p.node.tag ? PLAIN : `hsl(${tagHue(p.node.tag)}, 72%, 64%)`;
+      ? known ? UNCLUSTERED : FRESH
+      : isAnchor || !p.node.tag ? PLAIN : `hsl(${tagHue(p.node.tag)}, 60%, 45%)`;
 
     ctx.globalAlpha = alpha;
     if (isAnchor && currentGenre) {
       // Not somebody, so not a disc with a face on it: a ring with a core.
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
-      ctx.fillStyle = "#141413";
+      ctx.fillStyle = GROUND;
       ctx.fill();
       ctx.lineWidth = 2.4;
       ctx.strokeStyle = genreColor(currentGenre);
@@ -988,20 +997,20 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.drawImage(img, sx - r, sy - r, r * 2, r * 2);
       if (!discovery) {
         ctx.globalAlpha = alpha * (known ? 0.42 : 0.32);
-        ctx.fillStyle = known ? colour : "#1a1a18";
+        ctx.fillStyle = known ? colour : PANEL;
         ctx.fillRect(sx - r, sy - r, r * 2, r * 2);
       }
       ctx.restore();
       ctx.globalAlpha = alpha;
     } else {
-      ctx.fillStyle = known || (discovery && !isAnchor) ? colour : discovery ? "#3f3e3a" : "rgba(236, 233, 225, 0.08)";
+      ctx.fillStyle = known || (discovery && !isAnchor) ? colour : discovery ? UNCLUSTERED : inkA(0.08);
       ctx.globalAlpha = alpha * (known ? 0.5 : 1);
       ctx.fill();
       ctx.globalAlpha = alpha;
     }
 
     ctx.lineWidth = emphasised ? 2.6 : discovery ? 2.2 : 1.4;
-    ctx.strokeStyle = emphasised ? "#ece9e1" : colour;
+    ctx.strokeStyle = emphasised ? INK : colour;
     ctx.stroke();
 
     if (discovery) {
@@ -1010,7 +1019,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
         ctx.beginPath();
         ctx.arc(sx, sy, r + 4, 0, Math.PI * 2);
         ctx.lineWidth = 1.6;
-        ctx.strokeStyle = "#e3b23c";
+        ctx.strokeStyle = ACCENT;
         ctx.stroke();
       }
     } else if (!known) {
@@ -1021,10 +1030,10 @@ export function startExplorer(host: ExplorerHost): Explorer {
       const br = Math.max(r * 0.3, 6);
       ctx.beginPath();
       ctx.arc(bx, by, br, 0, Math.PI * 2);
-      ctx.fillStyle = GREEN;
+      ctx.fillStyle = FRESH;
       ctx.fill();
       ctx.lineWidth = 1.2;
-      ctx.strokeStyle = "#141413";
+      ctx.strokeStyle = GROUND;
       ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(bx - br * 0.5, by);
@@ -1032,7 +1041,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
       ctx.moveTo(bx, by - br * 0.5);
       ctx.lineTo(bx, by + br * 0.5);
       ctx.lineWidth = 1.2;
-      ctx.strokeStyle = "#141413";
+      ctx.strokeStyle = GROUND;
       ctx.stroke();
     }
 
@@ -1051,7 +1060,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
   ) {
     if (!ctx) return;
     const size = isAnchor ? 15 : clamp(r * 0.42, 11, 14);
-    const font = `${emphasised ? 500 : 400} ${size.toFixed(1)}px "IBM Plex Sans", system-ui, sans-serif`;
+    const font = `${emphasised ? 700 : 600} ${size.toFixed(1)}px ${FONT}`;
     const full = shown(p.node.name);
     const text = emphasised && width > 800 ? full : shorten(full);
     ctx.font = font;
@@ -2404,7 +2413,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
         bar.setAttribute("aria-hidden", "true");
         const fill = el("span", "near__fill");
         fill.style.width = `${Math.round(clamp(node.match ?? 0.04, 0.04, 1) * 100)}%`;
-        fill.style.background = known ? UNCLUSTERED : GREEN;
+        fill.style.background = known ? UNCLUSTERED : FRESH;
         bar.append(fill);
         btn.append(
           el("span", "near__name", node.name),
@@ -2511,7 +2520,7 @@ export function startExplorer(host: ExplorerHost): Explorer {
     return {
       name,
       note: known ? "played" : "new",
-      color: known ? UNCLUSTERED : GREEN,
+      color: known ? UNCLUSTERED : FRESH,
       run: () => goTo(placeOf({ name })),
     };
   }
